@@ -6,6 +6,7 @@ globalThis.window = globalThis;
 const { default: WeatherChartCard } = await import('../src/main.js');
 const { DEFAULTS, FORECAST_DEFAULTS, configValue } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
+const { formatPressure, getPrecipitationAxisMax } = await import('../src/units.js');
 
 // A card with config and hass applied, without rendering it.
 function makeCard(config = {}, hass = {}) {
@@ -98,22 +99,21 @@ test('#10 precipitation bars use the display unit, with a matching axis ceiling'
   });
   card.forecasts = [{ datetime: '2026-10-21T00:00:00Z', temperature: 10, precipitation: 0.5 }];
   assert.deepEqual(card.computeForecastData({ config: card.config, forecastItems: 1 }).precip, [12.7]);
-  assert.equal(card.getPrecipitationAxisMax('mm', true), 4);
-  assert.equal(card.getPrecipitationAxisMax('mm', false), 20);
-  assert.equal(card.getPrecipitationAxisMax('cm', false), 2);
-  assert.equal(card.getPrecipitationAxisMax('in', false), 1);
+  assert.equal(getPrecipitationAxisMax('mm', true), 4);
+  assert.equal(getPrecipitationAxisMax('mm', false), 20);
+  assert.equal(getPrecipitationAxisMax('cm', false), 2);
+  assert.equal(getPrecipitationAxisMax('in', false), 1);
 });
 
 test('#11 pressure converts between every Home Assistant unit', () => {
-  const card = makeCard();
-  assert.deepEqual(card.formatPressure(1013.25, 'hPa', 'inHg'), { value: '29.92', unit: 'inHg' });
-  assert.deepEqual(card.formatPressure(1013.25, 'mbar', 'hPa'), { value: 1013, unit: 'hPa' });
-  assert.deepEqual(card.formatPressure(101.325, 'kPa', 'hPa'), { value: 1013, unit: 'hPa' });
-  assert.deepEqual(card.formatPressure(14.696, 'psi', 'mmHg'), { value: 760, unit: 'mmHg' });
-  assert.deepEqual(card.formatPressure(1013.25, 'hPa', 'kPa'), { value: '101.3', unit: 'kPa' });
+  assert.deepEqual(formatPressure(1013.25, 'hPa', 'inHg'), { value: '29.92', unit: 'inHg' });
+  assert.deepEqual(formatPressure(1013.25, 'mbar', 'hPa'), { value: 1013, unit: 'hPa' });
+  assert.deepEqual(formatPressure(101.325, 'kPa', 'hPa'), { value: 1013, unit: 'hPa' });
+  assert.deepEqual(formatPressure(14.696, 'psi', 'mmHg'), { value: 760, unit: 'mmHg' });
+  assert.deepEqual(formatPressure(1013.25, 'hPa', 'kPa'), { value: '101.3', unit: 'kPa' });
   // An unknown unit is shown as reported, labelled with its own unit.
-  assert.deepEqual(card.formatPressure(1013.25, 'weird', 'hPa'), { value: 1013, unit: 'weird' });
-  assert.deepEqual(card.formatPressure(undefined, 'hPa', 'hPa'), { value: undefined, unit: 'hPa' });
+  assert.deepEqual(formatPressure(1013.25, 'weird', 'hPa'), { value: 1013, unit: 'weird' });
+  assert.deepEqual(formatPressure(undefined, 'hPa', 'hPa'), { value: undefined, unit: 'hPa' });
 });
 
 test('#16 unknown and unavailable conditions fall back to Home Assistant translations', () => {

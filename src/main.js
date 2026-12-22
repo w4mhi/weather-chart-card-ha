@@ -8,6 +8,15 @@ import {
 } from './const.js';
 import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS } from './defaults.js';
 import iconData from './icon-data.js';
+import {
+  convertPrecipitation,
+  convertTemperature,
+  convertVisibility,
+  formatPressure,
+  getPrecipitationAxisMax,
+  hasNumber,
+  normalizePrecipitationUnit
+} from './units.js';
 import { GestureDetector, hasAction } from './actions.js';
 import {LitElement, html, nothing} from 'lit';
 import './weather-chart-card-editor.js';
@@ -24,10 +33,6 @@ const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ 
 if (CARD_VERSION !== 'dev') {
   console.info(`weather-chart-card-ha ${CARD_VERSION}`);
 }
-
-// Whether a value holds a number. Number(null) and Number('') are 0, so a plain
-// Number.isFinite(Number(value)) would take a missing value for a real zero.
-const hasNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 
 // Gradient colors from cold to very hot: below 5, 15, 22, 26 and 32 °C, and
 // above. Pale colors vanish on a white card, so light cards get darker ones,
@@ -1243,87 +1248,11 @@ convertWindSpeed(windSpeed, targetUnit = this.unitSpeed, sourceUnit = this.weath
   return Math.round(numericWindSpeed * toMetersPerSecond * fromMetersPerSecond);
 }
 
-/**
- * Convert a pressure between any of the units Home Assistant reports, through
- * pascals, and round it for display. An unknown unit is shown unconverted,
- * labelled with its own unit.
- * @returns {{ value: (number|string|undefined), unit: string }}
- */
-formatPressure(value, fromUnit, toUnit = fromUnit) {
-  const numericValue = Number(value);
-  if (value === undefined || value === null || value === '' || !Number.isFinite(numericValue)) {
-    return { value, unit: toUnit || fromUnit };
-  }
-  const toPascals = {
-    'Pa': 1,
-    'hPa': 100,
-    'mbar': 100,
-    'cbar': 1000,
-    'kPa': 1000,
-    'bar': 100000,
-    'mmHg': 133.322387415,
-    'inHg': 3386.389,
-    'psi': 6894.757,
-  };
-  const decimals = { 'kPa': 1, 'cbar': 1, 'bar': 3, 'inHg': 2, 'psi': 2 };
-  const fromFactor = toPascals[fromUnit];
-  const toFactor = toPascals[toUnit];
-  const unit = fromFactor && toFactor ? toUnit : fromUnit;
-  const converted = fromFactor && toFactor ? numericValue * fromFactor / toFactor : numericValue;
-  const places = decimals[unit] || 0;
-  return { value: places ? converted.toFixed(places) : Math.round(converted), unit };
-}
-
-convertTemperature(temp, fromUnit, toUnit) {
-  if (!toUnit || fromUnit === toUnit) return temp;
-  
-  if (toUnit === '°C' && fromUnit === '°F') {
-    return (temp - 32) * 5/9;
-  } else if (toUnit === '°F' && fromUnit === '°C') {
-    return (temp * 9/5) + 32;
-  }
-  
-  return temp;
-}
-
-normalizePrecipitationUnit(unit) {
-  if (!unit) {
-    return null;
-  }
-
-  const normalized = String(unit).trim().toLowerCase();
-  const aliases = {
-    'mm': 'mm',
-    'millimeter': 'mm',
-    'millimeters': 'mm',
-    'millimetre': 'mm',
-    'millimetres': 'mm',
-    'cm': 'cm',
-    'centimeter': 'cm',
-    'centimeters': 'cm',
-    'centimetre': 'cm',
-    'centimetres': 'cm',
-    'in': 'in',
-    'inch': 'in',
-    'inches': 'in',
-    'l/m2': 'l/m2',
-    'l/m²': 'l/m2',
-    'liter/m2': 'l/m2',
-    'liters/m2': 'l/m2',
-    'litre/m2': 'l/m2',
-    'litres/m2': 'l/m2',
-    'kg/m2': 'kg/m2',
-    'kg/m²': 'kg/m2',
-  };
-
-  return aliases[normalized] || normalized;
-}
-
 getSourcePrecipitationUnit() {
   const forecastType = this.config && this.config.forecast ? (this.config.forecast.type || 'daily') : 'daily';
   const forecastAttrs = this.getForecastEntityAttributes(forecastType);
   const attrUnit = forecastAttrs ? forecastAttrs.precipitation_unit : null;
-  const normalizedAttrUnit = this.normalizePrecipitationUnit(attrUnit);
+  const normalizedAttrUnit = normalizePrecipitationUnit(attrUnit);
   if (normalizedAttrUnit) {
     return normalizedAttrUnit;
   }
@@ -1336,59 +1265,8 @@ getSourcePrecipitationUnit() {
 
 getDisplayPrecipitationUnit(sourceUnit = this.getSourcePrecipitationUnit()) {
   const configuredUnit = this.config && this.config.units ? this.config.units.precipitation : null;
-  const normalizedConfiguredUnit = this.normalizePrecipitationUnit(configuredUnit);
+  const normalizedConfiguredUnit = normalizePrecipitationUnit(configuredUnit);
   return normalizedConfiguredUnit || sourceUnit;
-}
-
-convertPrecipitation(value, fromUnit, toUnit) {
-  const numericValue = Number(value);
-  if (!Number.isFinite(numericValue)) {
-    return value;
-  }
-
-  const normalizedFrom = this.normalizePrecipitationUnit(fromUnit);
-  const normalizedTo = this.normalizePrecipitationUnit(toUnit);
-
-  if (!normalizedFrom || !normalizedTo || normalizedFrom === normalizedTo) {
-    return numericValue;
-  }
-
-  const toMillimeters = {
-    'mm': 1,
-    'cm': 10,
-    'in': 25.4,
-    'l/m2': 1,
-    'kg/m2': 1,
-  };
-
-  const fromFactor = toMillimeters[normalizedFrom];
-  const toFactor = toMillimeters[normalizedTo];
-
-  if (!fromFactor || !toFactor) {
-    return numericValue;
-  }
-
-  return numericValue * fromFactor / toFactor;
-}
-
-convertVisibility(value, fromUnit, toUnit) {
-  const numericValue = Number(value);
-  if (!Number.isFinite(numericValue)) {
-    return value;
-  }
-  if (!fromUnit || !toUnit || fromUnit === toUnit) {
-    return numericValue;
-  }
-  // Normalize to meters first
-  const toMeters = { 'm': 1, 'km': 1000, 'mi': 1609.344, 'yd': 0.9144, 'ft': 0.3048 };
-  const fromFactor = toMeters[fromUnit];
-  const toFactor = toMeters[toUnit];
-  if (!fromFactor || !toFactor) {
-    return numericValue;
-  }
-  const result = numericValue * fromFactor / toFactor;
-  // Round to 1 decimal place; drop the decimal if the result is a whole number
-  return Math.round(result * 10) / 10;
 }
 
 async firstUpdated(changedProperties) {
@@ -1717,7 +1595,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
 
   const precipMax = precipitationType === 'probability'
     ? 100
-    : this.getPrecipitationAxisMax(displayPrecipUnit, config.forecast.type === 'hourly');
+    : getPrecipitationAxisMax(displayPrecipUnit, config.forecast.type === 'hourly');
 
   Chart.defaults.elements.line.fill = false;
   Chart.defaults.elements.line.tension = 0.3;
@@ -2159,19 +2037,6 @@ getVisibleForecast(forecastItems = this.forecastItems) {
 }
 
 /**
- * Suggested ceiling for the precipitation axis in the display unit, so light
- * rain does not fill the chart. Larger values still extend the axis.
- */
-getPrecipitationAxisMax(displayUnit, isHourly) {
-  if (this.normalizePrecipitationUnit(displayUnit) === 'in') {
-    return 1;
-  }
-  const millimeters = isHourly ? 4 : 20;
-  const converted = this.convertPrecipitation(millimeters, 'mm', displayUnit);
-  return Number.isFinite(converted) ? converted : millimeters;
-}
-
-/**
  * What the precipitation bars show. Some integrations (Environment Canada)
  * send a probability but never an amount, which would leave a rainfall chart
  * empty: show the probability instead, unless its line is already on. A single
@@ -2215,10 +2080,10 @@ computeForecastData({ config, forecastItems } = this) {
     // Convert temperatures if needed
     if (this.unitTemperature && this.unitTemperature !== forecastSourceTempUnit) {
       if (highTemp != null) {
-        highTemp = this.convertTemperature(highTemp, forecastSourceTempUnit, this.unitTemperature);
+        highTemp = convertTemperature(highTemp, forecastSourceTempUnit, this.unitTemperature);
       }
       if (lowTemp != null) {
-        lowTemp = this.convertTemperature(lowTemp, forecastSourceTempUnit, this.unitTemperature);
+        lowTemp = convertTemperature(lowTemp, forecastSourceTempUnit, this.unitTemperature);
       }
     }
     
@@ -2242,7 +2107,7 @@ computeForecastData({ config, forecastItems } = this) {
     } else {
       // Bars are drawn in the display unit, the same unit as the labels and
       // the axis ceiling.
-      const numericPrecipitation = Number(this.convertPrecipitation(d.precipitation, sourcePrecipUnit, displayPrecipUnit));
+      const numericPrecipitation = Number(convertPrecipitation(d.precipitation, sourcePrecipUnit, displayPrecipUnit));
       if (d.precipitation !== null && d.precipitation !== undefined && Number.isFinite(numericPrecipitation)) {
         precip.push(Math.round(numericPrecipitation * 100) / 100);
       } else {
@@ -2643,7 +2508,7 @@ renderMain({ config, sun, weather, temperature, feels_like, description } = this
   
   // Temperature conversion
   if (this.unitTemperature && this.unitTemperature !== this.weather.attributes.temperature_unit) {
-    roundedTemperature = this.convertTemperature(
+    roundedTemperature = convertTemperature(
       roundedTemperature, 
       this.weather.attributes.temperature_unit, 
       this.unitTemperature
@@ -2656,7 +2521,7 @@ renderMain({ config, sun, weather, temperature, feels_like, description } = this
   
   // Feels like conversion
   if (this.unitTemperature && this.unitTemperature !== this.weather.attributes.temperature_unit) {
-    roundedFeelsLike = this.convertTemperature(
+    roundedFeelsLike = convertTemperature(
       roundedFeelsLike, 
       this.weather.attributes.temperature_unit, 
       this.unitTemperature
@@ -2869,7 +2734,7 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
   if (Number.isFinite(dewPointNumber)) {
     dDewPoint = dewPointNumber;
     if (this.unitTemperature && this.unitTemperature !== this.weather.attributes.temperature_unit) {
-      dDewPoint = this.convertTemperature(
+      dDewPoint = convertTemperature(
         dDewPoint,
         this.weather.attributes.temperature_unit,
         this.unitTemperature
@@ -2879,7 +2744,7 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
   }
   const dWindGustSpeed = this.convertWindSpeed(wind_gust_speed);
 
-  const { value: dPressure, unit: pressureUnit } = this.formatPressure(pressure, this.weather.attributes.pressure_unit, this.unitPressure);
+  const { value: dPressure, unit: pressureUnit } = formatPressure(pressure, this.weather.attributes.pressure_unit, this.unitPressure);
 
   const showHumidity = config.show_humidity !== false;
   const showPressure = config.show_pressure !== false;
@@ -2895,7 +2760,7 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
   const visibilityDisplayUnit = this.unitVisibility || this.visibilitySourceUnit || (this.weather && this.weather.attributes.visibility_unit);
   let dVisibility = visibility;
   if (showVisibility && visibility !== undefined) {
-    dVisibility = this.convertVisibility(visibility, this.visibilitySourceUnit, visibilityDisplayUnit);
+    dVisibility = convertVisibility(visibility, this.visibilitySourceUnit, visibilityDisplayUnit);
   }
 
 return html`
