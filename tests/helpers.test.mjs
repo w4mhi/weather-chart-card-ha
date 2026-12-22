@@ -9,6 +9,7 @@ const actions = await import('../src/actions.js');
 const { renderAttributes, renderSun } = await import('../src/sections/attributes.js');
 const { currentCondition, renderMain, roundTemperature } = await import('../src/sections/header.js');
 const { getWeatherIcon, renderForecastConditionIcons } = await import('../src/sections/icons.js');
+const { precipitationNote } = await import('../src/editor/forecast-page.js');
 const { lastChangedTimestamp, renderLastUpdated } = await import('../src/sections/last-changed.js');
 const { getWindDirLabel, renderWind } = await import('../src/sections/wind.js');
 const { withAlpha } = await import('../src/colors.js');
@@ -852,11 +853,11 @@ test('#82 the editor notes a forecast without precipitation amounts', () => {
       return Promise.resolve(() => {});
     } } };
     editor._probeProbability();
-    return plainText(editor._precipitationNote());
+    return plainText(precipitationNote(editor));
   };
   assert.match(answer([{ precipitation_probability: 40 }]), /no precipitation amount/);
   assert.equal(answer([{ precipitation_probability: 40, precipitation: 0 }]), '');
-  assert.equal(plainText(new Editor()._precipitationNote()), ''); // not known yet
+  assert.equal(plainText(precipitationNote(new Editor())), ''); // not known yet
 });
 
 test('#77 gradient colors stay readable on light and dark cards', () => {
