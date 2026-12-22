@@ -8,10 +8,14 @@ import {
 import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS } from './defaults.js';
 import iconData from './icon-data.js';
 import {
+  isDaytime,
+  isSlotDaytime,
+  nextSunTimes
+} from './sun.js';
+import {
   dateKey,
   fullDayName,
   getLocalizedDayNumber,
-  getWallClockMinutes,
   isValidTimezone,
   languageAndScript,
   shortDayName,
@@ -631,6 +635,32 @@ getLocalizedMonthNameShort(date, timezone) {
   return shortMonthName(date, timezone, this.getDisplayLocale(), this.getLocaleArray('months'));
 }
 
+/** The card's sun location and timezone, with any of them overridden. */
+getSunPlace({ lat, lon, timeZone } = {}) {
+  const home = this.getSunLocation();
+  return {
+    lat: lat != null ? lat : home.lat,
+    lon: lon != null ? lon : home.lon,
+    timeZone: timeZone || this.getSunTimezone(),
+  };
+}
+
+/** Day (true) or night (false) at the card's sun location; null when unknown. */
+isDaytimeAt(instant, options) {
+  return isDaytime(instant, this.getSunPlace(options));
+}
+
+/** Day or night for an hourly forecast slot, falling back to `sun.sun`. */
+isForecastSlotDaytime(forecastTime, location) {
+  return isSlotDaytime(forecastTime, this.getSunPlace(location), this.sun);
+}
+
+/** Next sunrise and sunset for the attributes row. */
+getSunTimes(sun = this.sun) {
+  const hasCustomLocation = this.config.sun_latitude != null && this.config.sun_longitude != null;
+  return nextSunTimes(sun, this.getSunLocation(), hasCustomLocation);
+}
+
 /** Calendar date of a forecast item where the card's sun location is. */
 forecastDateKey(datetime) {
   return dateKey(datetime, this.getSunTimezone());
@@ -639,52 +669,6 @@ forecastDateKey(datetime) {
 getTimezone() {
   return [this.config.timezone, this._hass && this._hass.config && this._hass.config.time_zone].find(isValidTimezone)
     || Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
-
-/**
- * Calculate sunrise and sunset times from coordinates using the standard algorithm.
- * Returns UTC Date objects for sunrise and sunset on the given date.
- * @param {Date} date
- * @param {number} latitude
- * @param {number} longitude
- * @returns {{ sunrise: Date|null, sunset: Date|null }}
- */
-calculateSunriseSunset(date, latitude, longitude) {
-  const toRad = d => d * Math.PI / 180;
-  const toDeg = r => r * 180 / Math.PI;
-
-  const startOfYear = Date.UTC(date.getUTCFullYear(), 0, 0);
-  const dayOfYear = Math.floor(
-    (Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - startOfYear) / 86400000
-  );
-
-  const zenith = 90.833;
-  const lngHour = longitude / 15;
-
-  const compute = (isSunrise) => {
-    const t = dayOfYear + ((isSunrise ? 6 : 18) - lngHour) / 24;
-    const M = (0.9856 * t) - 3.289;
-    let L = M + 1.916 * Math.sin(toRad(M)) + 0.020 * Math.sin(toRad(2 * M)) + 282.634;
-    L = ((L % 360) + 360) % 360;
-    let RA = toDeg(Math.atan(0.91764 * Math.tan(toRad(L))));
-    RA = ((RA % 360) + 360) % 360;
-    const Lq = Math.floor(L / 90) * 90;
-    const RAq = Math.floor(RA / 90) * 90;
-    RA = (RA + Lq - RAq) / 15;
-    const sinDec = 0.39782 * Math.sin(toRad(L));
-    const cosDec = Math.cos(Math.asin(sinDec));
-    const cosH = (Math.cos(toRad(zenith)) - sinDec * Math.sin(toRad(latitude))) /
-                 (cosDec * Math.cos(toRad(latitude)));
-    if (cosH > 1 || cosH < -1) return null; // polar day or night
-    const H = isSunrise ? 360 - toDeg(Math.acos(cosH)) : toDeg(Math.acos(cosH));
-    let UT = (H / 15 + RA - 0.06571 * t - 6.622) - lngHour;
-    UT = ((UT % 24) + 24) % 24;
-    const hours = Math.floor(UT);
-    const minutes = Math.round((UT - hours) * 60);
-    return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), hours, minutes, 0));
-  };
-
-  return { sunrise: compute(true), sunset: compute(false) };
 }
 
 /**
@@ -705,84 +689,6 @@ getSunLocation() {
   const lon = this.config.sun_longitude != null ? this.config.sun_longitude
     : (this._hass && this._hass.config && this._hass.config.longitude);
   return { lat, lon };
-}
-
-/**
- * Determine whether a given instant is daytime at the card's sun location.
- * The forecast slot's calendar date is derived in the card's own timezone
- * (not the Home Assistant home timezone), then compared against that date's
- * sunrise/sunset by local wall-clock time.
- *
- * @param {Date} instant
- * @param {{ lat?: number, lon?: number, timeZone?: string }} [options]
- * @returns {boolean|null} true=day, false=night, null when it cannot be computed
- *   (missing coordinates or polar day/night) so the caller can fall back.
- */
-isDaytimeAt(instant, options = {}) {
-  const lat = options.lat != null ? options.lat : this.getSunLocation().lat;
-  const lon = options.lon != null ? options.lon : this.getSunLocation().lon;
-  if (lat == null || lon == null) return null;
-  const timeZone = options.timeZone || this.getSunTimezone();
-
-  const dateParts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).formatToParts(instant);
-  const year = Number(dateParts.find((p) => p.type === 'year').value);
-  const month = Number(dateParts.find((p) => p.type === 'month').value);
-  const day = Number(dateParts.find((p) => p.type === 'day').value);
-
-  const { sunrise, sunset } = this.calculateSunriseSunset(
-    new Date(Date.UTC(year, month - 1, day)), lat, lon
-  );
-  if (!sunrise || !sunset) return null; // polar day/night → let caller fall back
-
-  const nowMinutes = getWallClockMinutes(instant, timeZone);
-  const sunriseMinutes = getWallClockMinutes(sunrise, timeZone);
-  const sunsetMinutes = getWallClockMinutes(sunset, timeZone);
-  return nowMinutes >= sunriseMinutes && nowMinutes < sunsetMinutes;
-}
-
-/**
- * Day or night for an hourly forecast slot, at the card's sun location. Falls
- * back to the `sun.sun` entity when there are no coordinates (or at polar day
- * and night), and to daytime when that is missing too.
- * @param {Date} forecastTime
- * @param {{ lat?: number, lon?: number, timeZone?: string }} [location]
- */
-isForecastSlotDaytime(forecastTime, location = {}) {
-  const isDay = this.isDaytimeAt(forecastTime, location);
-  if (isDay != null) {
-    return isDay;
-  }
-  const sun = this.sun;
-  const rising = sun && sun.attributes ? new Date(sun.attributes.next_rising) : null;
-  const setting = sun && sun.attributes ? new Date(sun.attributes.next_setting) : null;
-  if (!rising || !setting || Number.isNaN(rising.getTime()) || Number.isNaN(setting.getTime())) {
-    return true;
-  }
-  // The sun keeps its current state until the next transition, then flips
-  // until the one after. During the day next_setting comes before
-  // next_rising, so both have to be taken in order.
-  const isUp = sun.state === 'above_horizon';
-  const [first, second] = isUp ? [setting, rising] : [rising, setting];
-  if (forecastTime < first) {
-    return isUp;
-  }
-  if (forecastTime < second) {
-    return !isUp;
-  }
-  // Past both transitions: compare the time of day with the sunrise and
-  // sunset times, which change by only minutes from one day to the next.
-  const timeZone = location.timeZone || this.getSunTimezone();
-  const minutes = getWallClockMinutes(forecastTime, timeZone);
-  const sunrise = getWallClockMinutes(rising, timeZone);
-  const sunset = getWallClockMinutes(setting, timeZone);
-  return sunrise < sunset
-    ? minutes >= sunrise && minutes < sunset
-    : minutes >= sunrise || minutes < sunset;
 }
 
 /**
@@ -2458,41 +2364,6 @@ return html`
       ` : ''}
     </div>
 `;
-}
-
-/**
- * Next sunrise and sunset for the attributes row. Without a custom card
- * location this uses `sun.sun`, which Home Assistant computes with astral, so
- * the card shows the same times as the rest of Home Assistant. The card's own
- * calculation runs for a custom location, or when `sun.sun` is missing or has
- * no valid times (unavailable entity, removed integration).
- * @returns {{ sunrise: Date|null, sunset: Date|null }|null} null when neither
- *   source can provide times; a null field means polar day or night.
- */
-getSunTimes(sun = this.sun) {
-  const config = this.config;
-  const hasCustomLocation = config.sun_latitude != null && config.sun_longitude != null;
-  if (!hasCustomLocation && sun && sun.attributes) {
-    const rising = new Date(sun.attributes.next_rising);
-    const setting = new Date(sun.attributes.next_setting);
-    if (!Number.isNaN(rising.getTime()) && !Number.isNaN(setting.getTime())) {
-      return { sunrise: rising, sunset: setting };
-    }
-  }
-
-  const { lat, lon } = this.getSunLocation();
-  if (lat == null || lon == null) {
-    return null;
-  }
-  const now = new Date();
-  const { sunrise: todaySunrise, sunset: todaySunset } = this.calculateSunriseSunset(now, lat, lon);
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const { sunrise: tomorrowSunrise, sunset: tomorrowSunset } = this.calculateSunriseSunset(tomorrow, lat, lon);
-  return {
-    sunrise: todaySunrise > now ? todaySunrise : tomorrowSunrise,
-    sunset: todaySunset > now ? todaySunset : tomorrowSunset,
-  };
 }
 
 renderSun({ sun } = this) {
