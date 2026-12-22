@@ -11,7 +11,6 @@ import {
   hasLightBackground,
   temperatureColor,
   temperatureGradient,
-  withAlpha
 } from './colors.js';
 import {
   isDaytime,
@@ -21,7 +20,6 @@ import {
 import {
   dateKey,
   fullDayName,
-  getLocalizedDayNumber,
   isValidTimezone,
   languageAndScript,
   shortDayName,
@@ -52,6 +50,9 @@ import {
   shownPrecipitationType,
   temperatureAxisRange
 } from './chart/data.js';
+import { chartDatasets } from './chart/datasets.js';
+import { chartOptions } from './chart/options.js';
+import { highlightToday, nightShading } from './chart/overlays.js';
 import { cardStyles } from './styles.js';
 import { GestureDetector, hasAction } from './actions.js';
 import {LitElement, html, nothing} from 'lit';
@@ -829,24 +830,7 @@ createTemperatureGradient(data, unit, ctx, chartArea, rangeC = null, alpha = 1, 
   return temperatureGradient(data, unit, ctx, chartArea, { rangeC, alpha, reverse, light: this._lightBackground });
 }
 
-/**
- * Pixel span [start, end] of one category column on the chart's x scale,
- * clipped to the chart area. Works with the reversed (RTL) scale too.
- */
-getColumnBounds(chart, index) {
-  const xScale = chart.scales.x;
-  const area = chart.chartArea;
-  const count = (chart.data.labels || []).length;
-  const center = xScale.getPixelForValue(index);
-  const step = count > 1
-    ? Math.abs(xScale.getPixelForValue(1) - xScale.getPixelForValue(0))
-    : area.right - area.left;
-  return [Math.max(area.left, center - step / 2), Math.min(area.right, center + step / 2)];
-}
-
 drawChart({ config, language, weather, forecastItems } = this) {
-  const self = this; // Capture component instance for use in Chart.js callbacks
-
   // No canvas is rendered when the forecast is hidden, so bail out before the
   // lookup below reports a missing element.
   if (config.show_forecast === false) {
@@ -877,11 +861,6 @@ drawChart({ config, language, weather, forecastItems } = this) {
   const precipUnit = precipitationType === 'probability'
     ? '%'
     : this.ll('units')[displayPrecipUnit] || displayPrecipUnit;
-  // computeForecastData already converted rainfall to the display unit.
-  const formatPrecipitationValue = (rawValue) => {
-    const numericValue = Number(rawValue);
-    return Number.isFinite(numericValue) ? numericValue : rawValue;
-  };
   const data = this.computeForecastData();
   // updateChart() swaps the data on this chart instance without rebuilding the
   // callbacks below, so they read the current slice from here, not `data`.
@@ -916,421 +895,19 @@ drawChart({ config, language, weather, forecastItems } = this) {
   Chart.defaults.elements.point.radius = 2;
   Chart.defaults.elements.point.hitRadius = 10;
 
-  var datasets = [
-    {
-      label: this.ll('tempHi'),
-      type: 'line',
-      data: data.tempHigh,
-      yAxisID: 'TempAxis',
-      borderDash: config.forecast.temperature1_line_style === 'dashed' ? [5, 5] : [],
-      borderColor: config.forecast.use_color_thresholds 
-        ? (context) => {
-            if (context.chart.chartArea) {
-              return this.createTemperatureGradient(context.chart.data.datasets[0].data, tempUnit, context.chart.ctx, context.chart.chartArea, this._tempColorRange, 1, xReversed);
-            }
-            return config.forecast.temperature1_color;
-          }
-        : config.forecast.temperature1_color,
-      backgroundColor: config.forecast.use_color_thresholds
-        ? (context) => {
-            if (context.chart.chartArea) {
-              return this.createTemperatureGradient(context.chart.data.datasets[0].data, tempUnit, context.chart.ctx, context.chart.chartArea, this._tempColorRange, 1, xReversed);
-            }
-            return config.forecast.temperature1_color;
-          }
-        : config.forecast.temperature1_color,
-      segment: {
-        borderColor: config.forecast.use_color_thresholds
-          ? (ctx) => {
-              const temp = ctx.p1.parsed.y;
-              return this.getTemperatureColorWithRange(temp, tempUnit, this._tempColorRange);
-            }
-          : undefined,
-      },
-      // Shade between the high and the low line. Scriptable, because the
-      // gradient needs the chart area, which exists only after the first layout.
-      fill: config.forecast.fill_temperature_range
-        ? (context) => {
-            const chart = context.chart;
-            let color = config.forecast.temperature_range_color;
-            if (!color && config.forecast.use_color_thresholds && chart.chartArea) {
-              color = this.createTemperatureGradient(chart.data.datasets[0].data, tempUnit, chart.ctx, chart.chartArea, this._tempColorRange, 0.25, xReversed);
-            }
-            color = color || withAlpha(config.forecast.temperature1_color, 0.2);
-            return { target: 1, above: color, below: color };
-          }
-        : false,
-    },
-    {
-      label: this.ll('tempLo'),
-      type: 'line',
-      data: data.tempLow,
-      yAxisID: 'TempAxis',
-      borderDash: config.forecast.temperature2_line_style === 'solid' ? [] : [5, 5],
-      borderColor: config.forecast.temperature2_color,
-      backgroundColor: config.forecast.temperature2_color,
-    },
-    {
-      label: this.ll('precip'),
-      type: 'bar',
-      data: data.precip,
-      yAxisID: 'PrecipAxis',
-      borderColor: config.forecast.precipitation_color,
-      backgroundColor: config.forecast.precipitation_color,
-      barPercentage: config.forecast.precip_bar_size / 100,
-      categoryPercentage: 1.0,
-      datalabels: {
-        display: function (context) {
-          // Hides the value printed on each bar; the bars themselves stay.
-          if (config.forecast.show_precipitation_labels === false) {
-            return false;
-          }
-          if (!(context.dataset.data[context.dataIndex] > 0)) {
-            return false;
-          }
-          // Compact labels: hide the ones that would overlap a neighbour.
-          return config.forecast.compact_precipitation_labels ? 'auto' : 'true';
-        },
-        // Compact labels drop the box, so the value fits within a narrow bar.
-        ...(config.forecast.compact_precipitation_labels ? {
-          backgroundColor: 'transparent',
-          borderColor: 'transparent',
-          padding: 0,
-        } : {}),
-      formatter: function (value, context) {
-        const rainfallRaw = context.dataset.data[context.dataIndex];
-        const rainfall = formatPrecipitationValue(rainfallRaw);
-        const item = self._chartData.forecast[context.dataIndex];
-        const probability = item ? item.precipitation_probability : undefined;
-
-        // Compact labels leave out the rainfall unit (mm/in); a probability keeps its %.
-        const unit = config.forecast.compact_precipitation_labels && precipitationType === 'rainfall' ? '' : ` ${precipUnit}`;
-        let formattedValue;
-        if (precipitationType === 'rainfall') {
-          if (probability !== undefined && probability !== null && config.forecast.show_probability) {
-            formattedValue = `${rainfall > 9 ? Math.round(rainfall) : rainfall.toFixed(1)}${unit}\n${Math.round(probability)}%`;
-          } else {
-            formattedValue = `${rainfall > 9 ? Math.round(rainfall) : rainfall.toFixed(1)}${unit}`;
-          }
-        } else {
-          formattedValue = `${rainfall > 9 ? Math.round(rainfall) : rainfall.toFixed(1)}${unit}`;
-        }
-
-        formattedValue = formattedValue.replace('\n', '\n\n');
-
-        // Canvas labels need explicit bidi context because the chart stays LTR.
-        if (document.dir === 'rtl') {
-          formattedValue = formattedValue.split('\n')
-            .map((line) => line ? `\u202B${line}\u202C` : line)
-            .join('\n');
-        }
-
-        return formattedValue;
-      },
-        textAlign: 'center',
-        textBaseline: 'middle',
-        align: 'top',
-        anchor: 'start',
-        // Without the box the text would touch the bars' base line: keep a 2px gap.
-        offset: config.forecast.compact_precipitation_labels ? -12 : -10,
-      },
-    },
-  ];
-
-  const chart_text_color = (config.forecast.chart_text_color === 'auto') ? textColor : config.forecast.chart_text_color;
-
-  if (config.forecast.style === 'style2') {
-    datasets[0].datalabels = {
-      display: (context) => Number.isFinite(context.dataset.data[context.dataIndex]),
-      formatter: (value, context) => {
-        return this.renderBidiMeasurement(context.dataset.data[context.dataIndex] + '°');
-      },
-      align: 'top',
-      anchor: 'center',
-      backgroundColor: 'transparent',
-      borderColor: 'transparent',
-      color: config.forecast.use_color_thresholds
-        ? (context) => this.getTemperatureColorWithRange(context.dataset.data[context.dataIndex], tempUnit, this._tempColorRange)
-        : (chart_text_color || config.forecast.temperature1_color),
-      font: {
-        size: parseInt(config.forecast.labels_font_size) + 1,
-        lineHeight: 0.7,
-      },
-    };
-
-    datasets[1].datalabels = {
-      display: (context) => Number.isFinite(context.dataset.data[context.dataIndex]),
-      formatter: (value, context) => {
-        return this.renderBidiMeasurement(context.dataset.data[context.dataIndex] + '°');
-      },
-      align: 'bottom',
-      anchor: 'center',
-      backgroundColor: 'transparent',
-      borderColor: 'transparent',
-      color: chart_text_color || config.forecast.temperature2_color,
-      font: {
-        size: parseInt(config.forecast.labels_font_size) + 1,
-        lineHeight: 0.7,
-      },
-    };
-  }
-
-  // Optional: precipitation probability as a line over the rainfall bars, on
-  // its own hidden 0-100 % axis.
-  if (config.forecast.show_probability_line && precipitationType !== 'probability') {
-    datasets.push({
-      label: this.ll('precip'),
-      type: 'line',
-      data: data.probability,
-      yAxisID: 'ProbAxis',
-      borderColor: config.forecast.probability_line_color || 'rgba(25, 118, 210, 0.9)',
-      backgroundColor: config.forecast.probability_line_color || 'rgba(25, 118, 210, 0.9)',
-      borderDash: [3, 3],
-      pointRadius: 0,
-      // Monotone curves never overshoot, so the line stays within 0-100 %.
-      cubicInterpolationMode: 'monotone',
-      // Above the bars, which share its blue and would otherwise hide it.
-      order: -1,
-      datalabels: { display: false },
-    });
-  }
-
-  // Optional: shade the night on hourly forecasts. Columns are night when the
-  // slot is, by the same rule as the day and night condition icons.
-  let nightCache = { labels: null, night: [] };
-  const nightShadingPlugin = {
-    id: 'nightShading',
-    beforeDatasetsDraw(chart) {
-      if (!config.forecast.night_shading || (config.forecast.type || 'daily') !== 'hourly' || !chart.chartArea) {
-        return;
-      }
-      const labels = chart.data.labels || [];
-      if (nightCache.labels !== labels) {
-        const location = { ...self.getSunLocation(), timeZone: self.getSunTimezone() };
-        nightCache = { labels, night: labels.map((dt) => !self.isForecastSlotDaytime(new Date(dt), location)) };
-      }
-      const area = chart.chartArea;
-      const c = chart.ctx;
-      c.save();
-      c.fillStyle = config.forecast.night_shading_color || 'rgba(100, 120, 160, 0.15)';
-      nightCache.night.forEach((isNight, index) => {
-        if (isNight) {
-          const [start, end] = self.getColumnBounds(chart, index);
-          // Round outwards so neighbouring night columns join without a seam.
-          c.fillRect(Math.floor(start), area.top, Math.ceil(end) - Math.floor(start), area.bottom - area.top);
-        }
-      });
-      c.restore();
-    },
+  const view = {
+    config, tempUnit, precipUnit, precipitationType, precipMax, xReversed,
+    textColor, backgroundColor, dividerColor,
+    labelColor: config.forecast.chart_text_color === 'auto' ? textColor : config.forecast.chart_text_color,
   };
-
-  // Optional: mark today's column (daily forecasts only) with a soft band and a bold date label.
-  // Resolved on every draw: updateChart() reuses this chart instance, so labels and "today" change.
-  const todayIndexOf = (labels) => (config.forecast.highlight_today && (config.forecast.type || 'daily') === 'daily'
-    ? (labels || []).findIndex((dt) => self.forecastDateKey(dt) === self.forecastDateKey(new Date()))
-    : -1);
-  const highlightTodayPlugin = {
-    id: 'highlightToday',
-    beforeDatasetsDraw(chart) {
-      const labels = chart.data.labels || [];
-      const todayIndex = todayIndexOf(labels);
-      if (todayIndex < 0) {
-        return;
-      }
-      const area = chart.chartArea;
-      if (!chart.scales.x || !area) {
-        return;
-      }
-      const [start, end] = self.getColumnBounds(chart, todayIndex);
-      const c = chart.ctx;
-      c.save();
-      c.fillStyle = config.forecast.highlight_today_color || 'rgba(127, 127, 127, 0.12)';
-      c.fillRect(start, area.top, end - start, area.bottom - area.top);
-      c.restore();
-    },
-  };
-
   this.forecastChart = new Chart(ctx, {
     type: 'bar',
-    plugins: [nightShadingPlugin, highlightTodayPlugin],
+    plugins: [nightShading(this, config), highlightToday(this, config)],
     data: {
       labels: data.dateTime,
-      datasets: datasets,
+      datasets: chartDatasets(this, view, data),
     },
-    options: {
-      color: textColor,
-      maintainAspectRatio: false,
-      animation: config.forecast.disable_animation === true ? { duration: 0 } : {},
-      layout: {
-        padding: {
-          // 2px more for compact precipitation labels, which sit 2px lower.
-          bottom: config.forecast.compact_precipitation_labels ? 12 : 10,
-        },
-      },
-      scales: {
-        x: {
-          position: 'top',
-          border: {
-            width: 0,
-          },
-          grid: {
-            drawTicks: false,
-            color: dividerColor,
-          },
-          ticks: {
-              maxRotation: 0,
-              color: config.forecast.chart_datetime_color || textColor,
-              font: (context) => (context.index === todayIndexOf(context.chart.data.labels) ? { weight: 'bold' } : {}),
-              padding: precipitationType === 'rainfall' && config.forecast.show_probability && config.forecast.type !== 'hourly' ? 4 : 10,
-              callback: function (value, index, values) {
-                  var datetime = this.getLabelForValue(value);
-                  var dateObj = new Date(datetime);
-                  var timezone = self.getTimezone();
-                  var locale = config.locale || undefined;
-        
-                  var timeFormatOptions = {
-                      hour12: config.use_12hour_format,
-                      hour: 'numeric',
-                      ...(config.use_12hour_format ? {} : { minute: 'numeric' }),
-                      timeZone: timezone,
-                  };
-
-                  var time = dateObj.toLocaleTimeString(locale, timeFormatOptions);
-
-                  // Get hours in the target timezone
-                  var tzHours = parseInt(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: false, timeZone: timezone }).format(dateObj));
-                  var tzMinutes = parseInt(new Intl.DateTimeFormat('en-US', { minute: 'numeric', timeZone: timezone }).format(dateObj));
-
-                  if (tzHours === 0 && tzMinutes === 0 && config.forecast.type === 'hourly') {
-                      var monthShort = self.getLocalizedMonthNameShort(dateObj, timezone);
-                      var date = monthShort + ' ' + getLocalizedDayNumber(dateObj, locale, timezone);
-                      time = time.replace('a.m.', 'AM').replace('p.m.', 'PM');
-                      return [date, time];
-                  }
-
-                  if (config.forecast.type !== 'hourly') {
-                      var weekday = self.getLocalizedDayName(dateObj, timezone);
-                      
-                      // Add date number if show_date_labels is enabled
-                      if (config.forecast.show_date_labels) {
-                          var dayNumber = getLocalizedDayNumber(dateObj, locale, timezone);
-                          return [weekday, dayNumber];  // Return as array for multi-line display
-                      }
-                      
-                      return weekday;
-                  }
-
-                  time = time.replace('a.m.', 'AM').replace('p.m.', 'PM');
-                  return time;
-              },
-          },
-          reverse: xReversed,
-        },
-        TempAxis: {
-          position: 'left',
-          beginAtZero: false,
-          ...temperatureAxisRange(data),
-          grid: {
-            display: false,
-            drawTicks: false,
-          },
-          ticks: {
-            display: false,
-          },
-        },
-        PrecipAxis: {
-          position: 'right',
-          suggestedMax: precipMax,
-          beginAtZero: true,
-          grid: {
-            display: true,
-            drawOnChartArea: true,
-            drawTicks: false,
-            lineWidth: (context) => context.tick.value === 0 ? 1 : 0,
-            color: (context) => context.tick.value === 0 ? 'rgba(128, 128, 128, 0.2)' : 'transparent',
-          },
-          ticks: {
-            display: false,
-          },
-        },
-        ProbAxis: {
-          position: 'right',
-          display: false,
-          min: 0,
-          max: 100,
-        },
-      },
-      plugins: {
-        legend: {
-          display: false,
-        },
-        datalabels: {
-          textAlign: 'left',
-          backgroundColor: backgroundColor,
-          borderColor: context => context.dataset.backgroundColor,
-          borderRadius: 0,
-          borderWidth: 1.5,
-          padding: precipitationType === 'rainfall' && config.forecast.show_probability && config.forecast.type !== 'hourly' ? 3 : 4,
-          color: chart_text_color || textColor,
-          font: {
-            size: config.forecast.labels_font_size,
-            lineHeight: 0.7,
-          },
-          display: (context) => Number.isFinite(context.dataset.data[context.dataIndex]),
-          formatter: (value, context) => {
-            return this.renderBidiMeasurement(context.dataset.data[context.dataIndex] + '°');
-          },
-        },
-        tooltip: {
-          rtl: document.dir === 'rtl',
-          textDirection: document.dir === 'rtl' ? 'rtl' : 'ltr',
-          caretSize: 0,
-          caretPadding: 15,
-          callbacks: {
-            title: function (TooltipItem) {
-              var datetime = TooltipItem[0].label;
-              var timezone = self.getTimezone();
-              var dateObj = new Date(datetime);
-              
-              var monthShort = self.getLocalizedMonthNameShort(dateObj, timezone);
-              var dayNumber = getLocalizedDayNumber(dateObj, config.locale, timezone);
-              var weekdayShort = self.getLocalizedDayName(dateObj, timezone);
-              
-              var timeFormatter = new Intl.DateTimeFormat(config.locale || 'en-US', {
-                hour: 'numeric',
-                minute: 'numeric',
-                hour12: config.use_12hour_format,
-                timeZone: timezone
-              });
-              var timeStr = timeFormatter.format(dateObj);
-              
-              return weekdayShort + ', ' + monthShort + ' ' + dayNumber + ', ' + timeStr;
-            },
-    label: (context) => {
-      var label = context.dataset.label;
-      var value = context.formattedValue;
-      var item = this._chartData.forecast[context.dataIndex];
-      var probability = item ? item.precipitation_probability : undefined;
-      var unit = context.datasetIndex === 2 ? precipUnit : context.datasetIndex === 3 ? '%' : tempUnit;
-
-      if (precipitationType === 'rainfall' && context.datasetIndex === 2) {
-        const rainfallRaw = context.dataset.data[context.dataIndex];
-        const rainfallDisplay = formatPrecipitationValue(rainfallRaw);
-        if (Number.isFinite(rainfallDisplay)) {
-          value = rainfallDisplay > 9 ? Math.round(rainfallDisplay) : rainfallDisplay.toFixed(1);
-        }
-      }
-
-      if (precipitationType === 'rainfall' && context.datasetIndex === 2 && config.forecast.show_probability && probability !== undefined && probability !== null) {
-        return label + ': ' + this.renderBidiMeasurement(value + ' ' + precipUnit + ' / ' + Math.round(probability) + '%');
-      } else {
-        return label + ': ' + this.renderBidiMeasurement(value + ' ' + unit);
-      }
-            },
-          },
-        },
-      },
-    },
+    options: chartOptions(this, view, data),
   });
 }
 
@@ -2125,10 +1702,6 @@ renderLastUpdated() {
     return `${translated || 'Forecast'}: ${type}`;
   }
 
-  // Keep canvas measurements in LTR order even when an RTL tooltip is visible.
-  renderBidiMeasurement(text) {
-    return '\u2066' + text + '\u2069';
-  }
 }
 
 export default WeatherChartCard;
