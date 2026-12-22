@@ -152,6 +152,10 @@ for (const width of [390, 1200]) {
         });
         await page.goto('http://rtl.test/');
         await page.evaluate(({ language }) => {
+          // Home Assistant's ha-card is a block; page CSS cannot reach it in the card's shadow root.
+          customElements.define('ha-card', class extends HTMLElement {
+            constructor() { super(); this.attachShadow({mode:'open'}).innerHTML = '<style>:host{display:block}</style><slot></slot>'; }
+          });
           const card = document.createElement('weather-chart-card-ha');
           const forecasts = Array.from({length:5}, (_, i) => ({
             datetime: new Date(Date.UTC(2026, 9, 18 + i, 12)).toISOString(),
@@ -449,6 +453,83 @@ test('editor choices render without Home Assistant components and update the con
     assert.equal(result.first.icon_style, 'style3');
     assert.equal(result.last.forecast.style, 'style1');
     assert.equal(result.checkboxes, 4);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test('a missing high and an invalid timezone still draw the chart', async () => {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.route('**/*', route => route.fulfill({contentType:'text/html', body:'<!doctype html><html></html>'}));
+    await page.goto('http://missing-high.test/');
+    await page.addScriptTag({content:bundle});
+    await page.evaluate(() => {
+      const card = document.createElement('weather-chart-card-ha');
+      card.setConfig({entity:'weather.home', timezone:'Mars/Base', forecast:{type:'hourly', disable_animation:true, number_of_forecasts:3}});
+      card.hass = {
+        language:'en', config:{time_zone:'UTC', latitude:52, longitude:13, unit_system:{temperature:'°C', length:'km'}},
+        states:{'weather.home':{state:'sunny', last_changed:'2026-10-18T11:00:00Z', attributes:{temperature:20, temperature_unit:'°C', wind_speed_unit:'km/h', supported_features:3}}},
+        connection:{subscribeMessage(callback) {
+          setTimeout(() => callback({forecast:[20, null, 22].map((temperature, i) => ({datetime:`2026-10-18T1${i}:00:00Z`, temperature, condition:'sunny', wind_speed:null, wind_bearing:null}))}), 0);
+          return Promise.resolve(() => {});
+        }},
+      };
+      document.body.append(card);
+      window.card = card;
+    });
+    await page.waitForFunction(() => window.card.forecastChart);
+    const actual = await page.evaluate(() => {
+      const chart = window.card.forecastChart;
+      const dataset = chart.data.datasets[0];
+      return {
+        high: dataset.data,
+        labels: dataset.data.map((_, dataIndex) => Boolean(dataset.datalabels.display({dataset, dataIndex}))),
+        hours: chart.scales.x.ticks.map(tick => parseInt(tick.label, 10)),
+        wind: window.card.shadowRoot.querySelectorAll('.wind-detail').length,
+      };
+    });
+    assert.deepEqual(actual, {high:[20, null, 22], labels:[true, false, true], hours:[10, 11, 12], wind:0});
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test('#82 bars switch between probability and amounts with the forecast', async () => {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.route('**/*', route => route.fulfill({contentType:'text/html', body:'<!doctype html><html></html>'}));
+    await page.goto('http://no-amounts.test/');
+    await page.addScriptTag({content:bundle});
+    await page.evaluate(() => {
+      const card = document.createElement('weather-chart-card-ha');
+      card.setConfig({entity:'weather.home', forecast:{disable_animation:true, show_probability:true}});
+      card.hass = {
+        language:'en', config:{time_zone:'UTC', unit_system:{temperature:'°C', length:'km'}},
+        states:{'weather.home':{state:'snowy', attributes:{temperature:-2, temperature_unit:'°C', precipitation_unit:'mm', supported_features:3}}},
+        connection:{subscribeMessage(callback) {
+          window.push = extra => callback({forecast:[{datetime:'2026-12-22T12:00:00Z', temperature:-2, templow:-9, precipitation_probability:70, condition:'snowy', ...extra}]});
+          setTimeout(() => window.push({}), 0);
+          return Promise.resolve(() => {});
+        }},
+      };
+      document.body.append(card);
+      window.card = card;
+    });
+    await page.waitForFunction(() => window.card.forecastChart);
+    const read = () => page.evaluate(() => {
+      const chart = window.card.forecastChart;
+      const dataset = chart.data.datasets[2];
+      const tooltip = chart.options.plugins.tooltip.callbacks.label({dataset, datasetIndex:2, dataIndex:0, formattedValue:String(dataset.data[0])});
+      return {data:dataset.data, label:dataset.datalabels.formatter(dataset.data[0], {dataset, dataIndex:0}), max:chart.scales.PrecipAxis.max, tooltip:tooltip.replace(/[\u2066\u2069]/g, '')};
+    });
+    assert.deepEqual(await read(), {data:[70], label:'70 %', max:100, tooltip:'Precipitations: 70 %'});
+    await page.evaluate(() => window.push({precipitation:2.5}));
+    assert.deepEqual(await read(), {data:[2.5], label:'2.5 mm\n\n70%', max:20, tooltip:'Precipitations: 2.5 mm / 70%'});
+    await page.evaluate(() => window.push({}));
+    assert.equal((await read()).label, '70 %');
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });

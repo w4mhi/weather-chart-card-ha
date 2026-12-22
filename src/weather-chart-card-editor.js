@@ -121,7 +121,8 @@ class WeatherChartCardEditor extends LitElement {
   }
 
   /**
-   * Whether the forecast the card shows carries `precipitation_probability`.
+   * Whether the forecast the card shows carries `precipitation_probability`,
+   * and whether it carries `precipitation` amounts (`_hasPrecipitation`).
    * Many integrations leave it out, at least for one forecast type, and the
    * probability switches then change nothing on the chart. One subscription
    * per entity and type reads the first forecast and closes again.
@@ -143,15 +144,18 @@ class WeatherChartCardEditor extends LitElement {
     this._stopProbabilityProbe();
     this._probabilityKey = key;
     this._hasProbability = undefined;
+    this._hasPrecipitation = undefined;
 
     const unsubscribe = this.hass.connection.subscribeMessage((event) => {
       const forecast = (event && event.forecast) || [];
       if (this._probabilityKey !== key || !forecast.length) {
         return;
       }
-      this._hasProbability = forecast.some((item) => item.precipitation_probability !== null
-        && item.precipitation_probability !== undefined
-        && Number.isFinite(Number(item.precipitation_probability)));
+      const reports = (key) => forecast.some((item) => item[key] !== null
+        && item[key] !== undefined
+        && Number.isFinite(Number(item[key])));
+      this._hasProbability = reports('precipitation_probability');
+      this._hasPrecipitation = reports('precipitation');
       this._stopProbabilityProbe();
       this.requestUpdate();
     }, {
@@ -170,6 +174,14 @@ class WeatherChartCardEditor extends LitElement {
     if (pending) {
       pending.then((unsubscribe) => unsubscribe && unsubscribe()).catch(() => {});
     }
+  }
+
+  // Why a rainfall chart shows percentages, or nothing (#82).
+  _precipitationNote() {
+    if (this._hasPrecipitation !== false || this._value('forecast.precipitation_type') !== 'rainfall') {
+      return '';
+    }
+    return html`<small>This forecast has no precipitation amount${this._hasProbability ? ', so the card shows the probability' : ''}</small>`;
   }
 
   // A probability switch greyed out while the forecast has no probability.
@@ -1152,6 +1164,7 @@ class WeatherChartCardEditor extends LitElement {
               <option value="rainfall">Rainfall</option>
               <option value="probability">Probability</option>
             </select>
+            ${this._precipitationNote()}
           </div>
          ${this._probabilitySwitch('forecast.show_probability', 'Show precipitation probability')}
          ${this._probabilitySwitch('forecast.show_probability_line', 'Show precipitation probability as a line')}

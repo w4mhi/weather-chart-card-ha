@@ -21,6 +21,28 @@ const bundledIconUris = {};
 // Injected by the rollup build from package.json; 'dev' when run unbundled (tests).
 const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ : 'dev';
 
+// Whether a value holds a number. Number(null) and Number('') are 0, so a plain
+// Number.isFinite(Number(value)) would take a missing value for a real zero.
+const hasNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+
+// Validity of each timezone name seen, so a typo is checked and reported once.
+const timezoneValidity = {};
+const isValidTimezone = (timezone) => {
+  if (!timezone) {
+    return false;
+  }
+  if (!(timezone in timezoneValidity)) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: timezone });
+      timezoneValidity[timezone] = true;
+    } catch (e) {
+      timezoneValidity[timezone] = false;
+      console.warn(`weather-chart-card-ha: ignoring invalid timezone "${timezone}".`);
+    }
+  }
+  return timezoneValidity[timezone];
+};
+
 class WeatherChartCard extends LitElement {
 
 static getConfigElement() {
@@ -592,7 +614,8 @@ languageAndScript(code) {
 }
 
 getTimezone() {
-  return this.config.timezone || (this._hass && this._hass.config && this._hass.config.time_zone) || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return [this.config.timezone, this._hass && this._hass.config && this._hass.config.time_zone].find(isValidTimezone)
+    || Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 /**
@@ -646,10 +669,7 @@ calculateSunriseSunset(date, latitude, longitude) {
  * so every day/night decision shares one source of truth.
  */
 getSunTimezone() {
-  return this.config.sun_timezone
-    || this.config.timezone
-    || (this._hass && this._hass.config && this._hass.config.time_zone)
-    || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return isValidTimezone(this.config.sun_timezone) ? this.config.sun_timezone : this.getTimezone();
 }
 
 /**
@@ -1108,6 +1128,7 @@ calculateBeaufortScale(windSpeed, sourceUnit = this.weather && this.weather.attr
     'm/s': 3.6,
     'mph': 1.60934,
     'kn': 1.852,
+    'ft/s': 1.09728,
   };
 
   const conversionFactor = sourceUnit ? unitConversion[sourceUnit] : undefined;
@@ -1175,6 +1196,7 @@ convertWindSpeed(windSpeed, targetUnit = this.unitSpeed, sourceUnit = this.weath
     'km/h': 3.6,
     'mph': 2.2369362920544,
     'kn': 1.9438444924406,
+    'ft/s': 3.2808398950131,
   };
 
   const fromMetersPerSecond = metersPerSecondToTarget[targetUnit];
@@ -1194,6 +1216,7 @@ convertWindSpeed(windSpeed, targetUnit = this.unitSpeed, sourceUnit = this.weath
     'km/h': 1 / 3.6,
     'mph': 0.44704,
     'kn': 0.514444,
+    'ft/s': 0.3048,
   };
 
   const toMetersPerSecond = sourceToMetersPerSecond[sourceUnit];
@@ -1562,6 +1585,9 @@ createTemperatureGradient(data, unit, ctx, chartArea, rangeC = null, alpha = 1, 
   const dataLength = data.length;
   
   for (let i = 0; i < dataLength; i++) {
+    if (!Number.isFinite(data[i])) {
+      continue; // a gap has no color
+    }
     // A reversed (RTL) x scale puts the first forecast on the right.
     const offset = dataLength === 1 ? 0 : i / (dataLength - 1);
     const position = reverse ? 1 - offset : offset;
@@ -1634,7 +1660,9 @@ drawChart({ config, language, weather, forecastItems } = this) {
   }
   var tempUnit = this.unitTemperature || this._hass.config.unit_system.temperature;
   const displayPrecipUnit = this.getDisplayPrecipitationUnit();
-  const precipUnit = config.forecast.precipitation_type === 'probability'
+  const precipitationType = this.getPrecipitationType();
+  this._chartPrecipitationType = precipitationType;
+  const precipUnit = precipitationType === 'probability'
     ? '%'
     : this.ll('units')[displayPrecipUnit] || displayPrecipUnit;
   // computeForecastData already converted rainfall to the display unit.
@@ -1647,7 +1675,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
   // callbacks below, so they read the current slice from here, not `data`.
   this._chartData = data;
   const tempColorRange = this.getTemperatureRangeC(data.tempHigh, tempUnit);
-  // Lows have gaps (null) where a forecast item has none; keep them out of the axis range.
+  // Highs and lows have gaps (null) where a forecast item has none; keep them out of the axis range.
   const temperatures = [...data.tempHigh, ...data.tempLow].filter(Number.isFinite);
   // Matches the x scale's `reverse` below.
   const xReversed = document.dir === 'rtl';
@@ -1666,7 +1694,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
 
   const ctx = canvas.getContext('2d');
 
-  const precipMax = config.forecast.precipitation_type === 'probability'
+  const precipMax = precipitationType === 'probability'
     ? 100
     : this.getPrecipitationAxisMax(displayPrecipUnit, config.forecast.type === 'hourly');
 
@@ -1758,8 +1786,6 @@ drawChart({ config, language, weather, forecastItems } = this) {
           padding: 0,
         } : {}),
       formatter: function (value, context) {
-        const precipitationType = config.forecast.precipitation_type;
-
         const rainfallRaw = context.dataset.data[context.dataIndex];
         const rainfall = formatPrecipitationValue(rainfallRaw);
         const item = self._chartData.forecast[context.dataIndex];
@@ -1803,9 +1829,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
 
   if (config.forecast.style === 'style2') {
     datasets[0].datalabels = {
-      display: function (context) {
-        return 'true';
-      },
+      display: (context) => Number.isFinite(context.dataset.data[context.dataIndex]),
       formatter: (value, context) => {
         return this.renderBidiMeasurement(context.dataset.data[context.dataIndex] + '°');
       },
@@ -1841,7 +1865,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
 
   // Optional: precipitation probability as a line over the rainfall bars, on
   // its own hidden 0-100 % axis.
-  if (config.forecast.show_probability_line && config.forecast.precipitation_type !== 'probability') {
+  if (config.forecast.show_probability_line && precipitationType !== 'probability') {
     datasets.push({
       label: this.ll('precip'),
       type: 'line',
@@ -1945,11 +1969,11 @@ drawChart({ config, language, weather, forecastItems } = this) {
               maxRotation: 0,
               color: config.forecast.chart_datetime_color || textColor,
               font: (context) => (context.index === todayIndexOf(context.chart.data.labels) ? { weight: 'bold' } : {}),
-              padding: config.forecast.precipitation_type === 'rainfall' && config.forecast.show_probability && config.forecast.type !== 'hourly' ? 4 : 10,
+              padding: precipitationType === 'rainfall' && config.forecast.show_probability && config.forecast.type !== 'hourly' ? 4 : 10,
               callback: function (value, index, values) {
                   var datetime = this.getLabelForValue(value);
                   var dateObj = new Date(datetime);
-                  var timezone = config.timezone || (self._hass && self._hass.config && self._hass.config.time_zone) || Intl.DateTimeFormat().resolvedOptions().timeZone;
+                  var timezone = self.getTimezone();
                   var locale = config.locale || undefined;
         
                   var timeFormatOptions = {
@@ -2035,7 +2059,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
           borderColor: context => context.dataset.backgroundColor,
           borderRadius: 0,
           borderWidth: 1.5,
-          padding: config.forecast.precipitation_type === 'rainfall' && config.forecast.show_probability && config.forecast.type !== 'hourly' ? 3 : 4,
+          padding: precipitationType === 'rainfall' && config.forecast.show_probability && config.forecast.type !== 'hourly' ? 3 : 4,
           color: chart_text_color || textColor,
           font: {
             size: config.forecast.labels_font_size,
@@ -2054,7 +2078,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
           callbacks: {
             title: function (TooltipItem) {
               var datetime = TooltipItem[0].label;
-              var timezone = config.timezone || (self._hass && self._hass.config && self._hass.config.time_zone) || Intl.DateTimeFormat().resolvedOptions().timeZone;
+              var timezone = self.getTimezone();
               var dateObj = new Date(datetime);
               
               var monthShort = self.getLocalizedMonthNameShort(dateObj, timezone);
@@ -2078,7 +2102,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
       var probability = item ? item.precipitation_probability : undefined;
       var unit = context.datasetIndex === 2 ? precipUnit : context.datasetIndex === 3 ? '%' : tempUnit;
 
-      if (config.forecast.precipitation_type === 'rainfall' && context.datasetIndex === 2) {
+      if (precipitationType === 'rainfall' && context.datasetIndex === 2) {
         const rainfallRaw = context.dataset.data[context.dataIndex];
         const rainfallDisplay = formatPrecipitationValue(rainfallRaw);
         if (Number.isFinite(rainfallDisplay)) {
@@ -2086,7 +2110,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
         }
       }
 
-      if (config.forecast.precipitation_type === 'rainfall' && context.datasetIndex === 2 && config.forecast.show_probability && probability !== undefined && probability !== null) {
+      if (precipitationType === 'rainfall' && context.datasetIndex === 2 && config.forecast.show_probability && probability !== undefined && probability !== null) {
         return label + ': ' + this.renderBidiMeasurement(value + ' ' + precipUnit + ' / ' + Math.round(probability) + '%');
       } else {
         return label + ': ' + this.renderBidiMeasurement(value + ' ' + unit);
@@ -2127,6 +2151,23 @@ getPrecipitationAxisMax(displayUnit, isHourly) {
   return Number.isFinite(converted) ? converted : millimeters;
 }
 
+/**
+ * What the precipitation bars show. Some integrations (Environment Canada)
+ * send a probability but never an amount, which would leave a rainfall chart
+ * empty: show the probability instead, unless its line is already on. A single
+ * amount, even 0, means the integration does report them.
+ */
+getPrecipitationType() {
+  const { precipitation_type: configured, show_probability_line: hasLine } = this.config.forecast;
+  const forecasts = this.forecasts || [];
+  if (configured === 'rainfall' && !hasLine
+    && !forecasts.some((item) => hasNumber(item.precipitation))
+    && forecasts.some((item) => hasNumber(item.precipitation_probability))) {
+    return 'probability';
+  }
+  return configured;
+}
+
 computeForecastData({ config, forecastItems } = this) {
   var forecast = this.getVisibleForecast(forecastItems);
   var roundTemp = config.forecast.round_temp == true;
@@ -2140,6 +2181,7 @@ computeForecastData({ config, forecastItems } = this) {
   const forecastSourceTempUnit = this.getForecastEntityAttributes(forecastType).temperature_unit
     || (this.weather && this.weather.attributes.temperature_unit);
 
+  const precipitationType = this.getPrecipitationType();
   const sourcePrecipUnit = this.getSourcePrecipitationUnit();
   const displayPrecipUnit = this.getDisplayPrecipitationUnit(sourcePrecipUnit);
 
@@ -2152,26 +2194,30 @@ computeForecastData({ config, forecastItems } = this) {
     
     // Convert temperatures if needed
     if (this.unitTemperature && this.unitTemperature !== forecastSourceTempUnit) {
-      highTemp = this.convertTemperature(highTemp, forecastSourceTempUnit, this.unitTemperature);
+      if (highTemp != null) {
+        highTemp = this.convertTemperature(highTemp, forecastSourceTempUnit, this.unitTemperature);
+      }
       if (lowTemp != null) {
         lowTemp = this.convertTemperature(lowTemp, forecastSourceTempUnit, this.unitTemperature);
       }
     }
     
     // ALWAYS round temperatures for chart display (whether roundTemp is on or not)
-    highTemp = roundTemp ? Math.round(highTemp) : Math.round(highTemp * 10) / 10;
+    if (highTemp != null) {
+      highTemp = roundTemp ? Math.round(highTemp) : Math.round(highTemp * 10) / 10;
+    }
     if (lowTemp != null) {
       lowTemp = roundTemp ? Math.round(lowTemp) : Math.round(lowTemp * 10) / 10;
     }
     
-    tempHigh.push(highTemp);
-    // A gap keeps later lows under their own day when one item has no low.
+    // A gap keeps later values under their own day when one item has none.
+    tempHigh.push(Number.isFinite(highTemp) ? highTemp : null);
     tempLow.push(Number.isFinite(lowTemp) ? lowTemp : null);
     probability.push(Number.isFinite(Number(d.precipitation_probability)) && d.precipitation_probability !== null
       ? Number(d.precipitation_probability)
       : null);
 
-    if (config.forecast.precipitation_type === 'probability') {
+    if (precipitationType === 'probability') {
       precip.push(d.precipitation_probability);
     } else {
       // Bars are drawn in the display unit, the same unit as the labels and
@@ -2198,6 +2244,12 @@ computeForecastData({ config, forecastItems } = this) {
 updateChart({ forecasts, forecastChart } = this) {
   if (!forecasts || !forecasts.length) {
     return [];
+  }
+
+  // The unit, axis and labels are fixed when the chart is built.
+  if (forecastChart && this._chartPrecipitationType !== this.getPrecipitationType()) {
+    this.drawChart();
+    return;
   }
 
   const data = this.computeForecastData();
@@ -2594,7 +2646,10 @@ renderMain({ config, sun, weather, temperature, feels_like, description } = this
   // explicitly targets a sun location (multi-location dashboards), compute it
   // there instead of using the single home `sun.sun` entity, which only reflects
   // the HA server location.
-  let currentSunState = sun ? sun.state : 'above_horizon';
+  // Without a usable `sun.sun` state, compute it for the home location too.
+  const sunStateKnown = sun && (sun.state === 'above_horizon' || sun.state === 'below_horizon');
+  let currentSunState = sunStateKnown ? sun.state
+    : this.isDaytimeAt(new Date()) === false ? 'below_horizon' : 'above_horizon';
   let currentCondition = weather.state;
   if (config.sun_latitude != null && config.sun_longitude != null) {
     const isDay = this.isDaytimeAt(new Date(), {
@@ -2620,7 +2675,7 @@ renderMain({ config, sun, weather, temperature, feels_like, description } = this
       <!-- Left: Temperature and condition info -->
       <div class="temp-info">
         <div class="current-temp">
-          ${showTemperature ? html`${roundedTemperature}<span>${this.unitTemperature || this.getUnit('temperature')}</span>` : ''}
+          ${showTemperature ? html`${Number.isFinite(roundedTemperature) ? roundedTemperature : '--'}<span>${this.unitTemperature || this.getUnit('temperature')}</span>` : ''}
         </div>
         ${showCurrentCondition ? html`
           <div class="current-condition">
@@ -2778,6 +2833,11 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
   // section and is hidden in forecast-only mode (`show_main: false`).
   if (config.show_main === false || config.show_attributes == false)
     return html``;
+
+  // A null value is a missing one: treat it as undefined, which hides its line.
+  [humidity, pressure, windSpeed, windDirection, uv_index, dew_point, wind_gust_speed, visibility] =
+    [humidity, pressure, windSpeed, windDirection, uv_index, dew_point, wind_gust_speed, visibility]
+      .map((value) => (value === null ? undefined : value));
 
   let dWindSpeed = this.convertWindSpeed(windSpeed);
   const dewPointNumber = Number(dew_point);
@@ -2965,7 +3025,7 @@ renderWind({ config, weather, windSpeed, windDirection, forecastItems } = this) 
 
   const forecast = this.getVisibleForecast(forecastItems);
 
-  const hasWindData = (item) => Number.isFinite(Number(item.wind_speed))
+  const hasWindData = (item) => hasNumber(item.wind_speed)
     || (item.wind_bearing !== undefined && item.wind_bearing !== null);
 
   // Not every forecast provider reports wind. Rendering the row regardless left
@@ -2983,8 +3043,7 @@ renderWind({ config, weather, windSpeed, windDirection, forecastItems } = this) 
   return html`
     <div class="wind-details ${showDirection ? 'with-direction' : ''}">
       ${forecast.map((item) => {
-        const numericWindSpeed = Number(item.wind_speed);
-        const hasSpeed = Number.isFinite(numericWindSpeed);
+        const hasSpeed = hasNumber(item.wind_speed);
         const bearingIcon = item.wind_bearing !== undefined && item.wind_bearing !== null
           ? this.getWindDirIcon(item.wind_bearing)
           : null;
@@ -3032,7 +3091,7 @@ getWindWarningColor(windSpeed, sourceUnit) {
   }
   // Without a known unit calculateBeaufortScale() returns the raw value, which
   // would be compared as if it were a Beaufort force; skip colouring instead.
-  if (!['km/h', 'm/s', 'mph', 'kn', 'Bft', 'Beaufort'].includes(sourceUnit)) {
+  if (!['km/h', 'm/s', 'mph', 'kn', 'ft/s', 'Bft', 'Beaufort'].includes(sourceUnit)) {
     return null;
   }
   const levels = Array.isArray(option) ? option.map(Number) : [6, 8];

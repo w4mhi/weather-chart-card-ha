@@ -190,7 +190,7 @@ units:
 
 | Name                           | Type    | Default                  | Description                                                                                        |
 | ------------------------------ | ------- | -------------------------|--------------------------------------------------------------------------------------------------- |
-| precipitation_type             | string  | rainfall                 | Show precipitation in 'rainfall' or 'probability'.                                                 |
+| precipitation_type             | string  | rainfall                 | Show precipitation in 'rainfall' or 'probability'. With 'rainfall', a forecast that has no amounts at all (e.g. Environment Canada) shows its probability instead, unless `show_probability_line` is on. |
 | show_probability               | boolean | false                    | Also show probability value when precipitation_type = rainfall. (Only when available)              |
 | show_precipitation_labels      | boolean | true                     | Show the value printed on each precipitation bar (e.g. `0.1 in` or `35%`). Set to `false` to keep the bars but drop the text. |
 | compact_precipitation_labels   | boolean | false                    | Print precipitation values without the box and the rainfall unit (`0.4` instead of `0.4 mm`), and hide a value that would overlap its neighbour. Useful for many hourly forecasts on a narrow screen. |

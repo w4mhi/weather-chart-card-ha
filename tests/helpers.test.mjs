@@ -733,3 +733,129 @@ test('the editor asks the shown forecast whether it carries precipitation probab
   await flush();
   assert.equal(other._hasProbability, undefined);
 });
+
+// Visible text of a Lit template, without rendering it.
+function templateText(value) {
+  if (Array.isArray(value)) return value.map(templateText).join('');
+  if (value && value.strings) {
+    return value.strings.map((s, i) => s + (i < value.values.length ? templateText(value.values[i]) : '')).join('');
+  }
+  return value === null || value === undefined || ['function', 'symbol'].includes(typeof value) ? '' : String(value);
+}
+const plainText = (template) => templateText(template).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+// A card with a weather entity and forecast, as `set hass` leaves it.
+function makeWeatherCard({ config = {}, attributes = {}, forecasts = [], hass = {} } = {}) {
+  const card = makeCard(config, hass);
+  card.weather = { state: 'partlycloudy', attributes: { temperature_unit: '°C', wind_speed_unit: 'km/h', pressure_unit: 'hPa', ...attributes } };
+  card.unitSpeed = card.config.units.speed || card.weather.attributes.wind_speed_unit;
+  card.unitTemperature = card.config.units.temperature || '°C';
+  card.unitPressure = 'hPa';
+  card.language = 'en';
+  card.forecasts = forecasts;
+  card.forecastItems = forecasts.length;
+  return card;
+}
+
+test('wind speed in ft/s is converted', () => {
+  const card = makeCard();
+  assert.equal(card.convertWindSpeed(100, 'km/h', 'ft/s'), 110);
+  assert.equal(card.convertWindSpeed(100, 'm/s', 'ft/s'), 30);
+  assert.equal(card.convertWindSpeed(100, 'ft/s', 'km/h'), 91);
+  assert.equal(card.convertWindSpeed(100, 'Bft', 'ft/s'), 11);
+  card.config.forecast.wind_warning = true;
+  assert.match(card.getWindWarningColor(100, 'ft/s'), /error-color/);
+});
+
+test('a forecast without wind values (null) shows no wind', () => {
+  const none = { datetime: '2026-12-22T11:00:00Z', wind_speed: null, wind_bearing: null };
+  assert.equal(plainText(makeWeatherCard({ forecasts: [none] }).renderWind()), '');
+  // A single gap keeps its empty column.
+  const mixed = templateText(makeWeatherCard({ forecasts: [none, { ...none, wind_speed: 0 }] }).renderWind());
+  assert.equal(mixed.match(/class="wind-detail"/g).length, 2);
+  assert.equal(mixed.match(/class="wind-speed"/g).length, 1);
+});
+
+test('a missing forecast high is a gap, not 0', () => {
+  const forecasts = [{ temperature: null, templow: 1 }, { templow: 1 }, { temperature: 0, templow: -1 }];
+  assert.deepEqual(makeWeatherCard({ forecasts }).computeForecastData().tempHigh, [null, null, 0]);
+  const fahrenheit = makeWeatherCard({ forecasts, config: { units: { temperature: '°F' } } });
+  assert.deepEqual(fahrenheit.computeForecastData().tempHigh, [null, null, 32]);
+});
+
+test('a missing high adds no color to the temperature gradient', () => {
+  const stops = [];
+  const ctx = { createLinearGradient: () => ({ addColorStop: (position) => stops.push(position) }) };
+  makeCard().createTemperatureGradient([20, null, 30], '°C', ctx, { left: 0, right: 100 });
+  assert.deepEqual(stops, [0, 1]);
+});
+
+test('missing current values are not shown as 0 or NaN', () => {
+  const card = makeWeatherCard({ config: { show_dew_point: true, show_wind_gust_speed: true, show_visibility: true, show_sun: false } });
+  for (const key of ['temperature', 'humidity', 'pressure', 'uv_index', 'windSpeed', 'windDirection', 'dew_point', 'wind_gust_speed', 'visibility']) {
+    card[key] = null;
+  }
+  assert.match(plainText(card.renderMain()), /^-- °C/);
+  assert.equal(plainText(card.renderAttributes()), '');
+  card.temperature = 0;
+  assert.match(plainText(card.renderMain()), /^0 °C/);
+});
+
+test('the current icon follows the home location when sun.sun has no usable state', () => {
+  for (const sun of [null, { state: 'unknown', attributes: {} }, { state: 'unavailable', attributes: {} }]) {
+    for (const isDay of [true, false, null]) {
+      const card = makeWeatherCard();
+      card.sun = sun;
+      card.isDaytimeAt = () => isDay;
+      let shown;
+      card.renderWeatherIcon = (condition, sunState) => { shown = sunState; };
+      card.renderMain();
+      assert.equal(shown, isDay === false ? 'below_horizon' : 'above_horizon');
+    }
+  }
+});
+
+test('an invalid timezone falls back to the Home Assistant one', () => {
+  const hass = { config: { time_zone: 'Europe/Berlin', latitude: 52, longitude: 13, unit_system: { length: 'km', temperature: '°C' } } };
+  const card = makeWeatherCard({ config: { timezone: 'Mars/Base', sun_timezone: 'Nope', forecast: { type: 'hourly' } }, hass,
+    forecasts: [{ datetime: '2026-12-22T11:00:00Z', condition: 'sunny' }] });
+  assert.equal(card.getTimezone(), 'Europe/Berlin');
+  assert.equal(card.getSunTimezone(), 'Europe/Berlin');
+  assert.doesNotThrow(() => card.renderSun());
+  assert.doesNotThrow(() => card.renderForecastConditionIcons());
+  card.config.timezone = 'Asia/Tokyo';
+  assert.equal(card.getTimezone(), 'Asia/Tokyo');
+  assert.equal(card.getSunTimezone(), 'Asia/Tokyo');
+});
+
+test('#82 a forecast without precipitation amounts falls back to probability', () => {
+  const chance = { precipitation_probability: 70 };
+  const type = (forecasts, forecast = {}) => makeWeatherCard({ forecasts, config: { forecast } }).getPrecipitationType();
+  assert.equal(type([chance, { ...chance, precipitation: null }]), 'probability');
+  assert.deepEqual(makeWeatherCard({ forecasts: [chance] }).computeForecastData().precip, [70]);
+  // Any amount, even 0, means the integration reports amounts.
+  assert.equal(type([chance, { ...chance, precipitation: 0 }]), 'rainfall');
+  // Nothing to fall back to.
+  assert.equal(type([{ temperature: 1 }]), 'rainfall');
+  assert.equal(type([]), 'rainfall');
+  // The probability is already on the chart as a line.
+  assert.equal(type([chance], { show_probability_line: true }), 'rainfall');
+  assert.equal(type([{ precipitation: 2 }], { precipitation_type: 'probability' }), 'probability');
+});
+
+test('#82 the editor notes a forecast without precipitation amounts', () => {
+  const Editor = customElements.get('weather-chart-card-ha-editor');
+  const answer = (forecast) => {
+    const editor = new Editor();
+    editor.setConfig({ entity: 'weather.home' });
+    editor.hass = { states: {}, connection: { subscribeMessage(callback) {
+      callback({ forecast });
+      return Promise.resolve(() => {});
+    } } };
+    editor._probeProbability();
+    return plainText(editor._precipitationNote());
+  };
+  assert.match(answer([{ precipitation_probability: 40 }]), /no precipitation amount/);
+  assert.equal(answer([{ precipitation_probability: 40, precipitation: 0 }]), '');
+  assert.equal(plainText(new Editor()._precipitationNote()), ''); // not known yet
+});

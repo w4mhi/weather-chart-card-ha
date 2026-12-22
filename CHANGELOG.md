@@ -14,6 +14,11 @@
 - With a custom card location but no `sun.sun` entity, sunrise and sunset were hidden. They are now calculated.
 - A weather entity without a valid `last_changed` timestamp made the whole card fail to render, even with `show_last_changed` off.
 - The editor's precipitation probability switches looked broken when the forecast has no `precipitation_probability`: they changed nothing on the chart. They are now greyed out with a note in that case.
+- Wind speed in `ft/s` was shown unconverted under the target unit's label, and skewed the Beaufort force.
+- Missing values sent as `null` were shown as real ones: wind as 0, a forecast high as 0°, the current temperature as `NaN`. They are now left out, a gap in the chart, or `--` for the current temperature.
+- Without a usable `sun.sun`, the current condition always had its daytime icon. Day or night is now calculated for the home location.
+- An invalid `timezone` or `sun_timezone` broke the card. It is now ignored, with a console warning, in favour of the Home Assistant timezone.
+- With `precipitation_type: rainfall`, a forecast without any precipitation amount (e.g. Environment Canada) left the bars empty. The bars now show its probability, and the editor says why (#82).
 
 ## 1.10.0
 
