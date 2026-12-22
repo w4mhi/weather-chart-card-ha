@@ -17,26 +17,14 @@ export function renderMain(card) {
   let roundedTemperature = parseFloat(temperature);
 
   // Temperature conversion
-  if (card.unitTemperature && card.unitTemperature !== card.weather.attributes.temperature_unit) {
-    roundedTemperature = convertTemperature(
-      roundedTemperature,
-      card.weather.attributes.temperature_unit,
-      card.unitTemperature
-    );
-  }
+  roundedTemperature = convertTemperature(roundedTemperature, card.sourceUnit('temp', 'temperature_unit'), card.unitTemperature);
 
   roundedTemperature = round(roundedTemperature);
 
   let roundedFeelsLike = parseFloat(feels_like);
 
   // Feels like conversion
-  if (card.unitTemperature && card.unitTemperature !== card.weather.attributes.temperature_unit) {
-    roundedFeelsLike = convertTemperature(
-      roundedFeelsLike,
-      card.weather.attributes.temperature_unit,
-      card.unitTemperature
-    );
-  }
+  roundedFeelsLike = convertTemperature(roundedFeelsLike, card.sourceUnit('feels_like', 'temperature_unit'), card.unitTemperature);
 
   roundedFeelsLike = round(roundedFeelsLike);
 

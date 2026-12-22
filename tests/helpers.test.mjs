@@ -886,3 +886,60 @@ test('#77 gradient colors stay readable on light and dark cards', () => {
   // Dark cards keep the original yellow.
   assert.equal(card.getTemperatureColorWithRange(24, '°C', null), 'rgba(255, 241, 118, 1.0)');
 });
+
+// Text of the current values with custom sensors, through the real `set hass`.
+function sensorCardText(sensors, { units = {}, attributes = {} } = {}) {
+  const card = new WeatherChartCard();
+  card.syncForecastSubscriptions = () => {};
+  card.setConfig({
+    entity: 'weather.home', units, locale: 'en', show_sun: false, show_feels_like: true, show_dew_point: true, show_wind_gust_speed: true,
+    ...Object.fromEntries(Object.keys(sensors).map((key) => [key, `sensor.${key}`])),
+  });
+  card.hass = {
+    language: 'en',
+    config: { time_zone: 'UTC', unit_system: { length: 'km', temperature: '°C' } },
+    states: {
+      'weather.home': { state: 'sunny', attributes: {
+        temperature: 20, apparent_temperature: 19, dew_point: 10, temperature_unit: '°C',
+        pressure: 1000, pressure_unit: 'hPa', wind_speed: 36, wind_gust_speed: 72, wind_speed_unit: 'km/h', ...attributes,
+      } },
+      ...Object.fromEntries(Object.entries(sensors).map(([key, [state, unit]]) =>
+        [`sensor.${key}`, { state, attributes: unit ? { unit_of_measurement: unit } : {} }])),
+    },
+  };
+  return `${plainText(renderMain(card))} ${plainText(renderAttributes(card))}`;
+}
+
+test('custom sensors are converted from their own unit', () => {
+  const sensors = {
+    temp: ['68', '°F'], feels_like: ['50', '°F'], dew_point: ['41', '°F'],
+    press: ['30', 'inHg'], windspeed: ['5', 'm/s'], wind_gust_speed: ['10', 'm/s'],
+  };
+  const text = sensorCardText(sensors);
+  assert.match(text, /^20 °C/);
+  assert.match(text, /Feels like 10°C/i);
+  assert.match(text, /1016 hPa 5 °C 18 km\/h 36 km\/h$/);
+
+  // With display units set, and already in the sensors' unit: shown unchanged.
+  const own = sensorCardText(sensors, { units: { temperature: '°F', pressure: 'inHg', speed: 'm/s' } });
+  assert.match(own, /^68 °F/);
+  assert.match(own, /Feels like 50°F/i);
+  assert.match(own, /30\.00 inHg 41 °F 5 m\/s 10 m\/s$/);
+});
+
+test('each custom sensor uses its own unit, the other values the weather entity\'s', () => {
+  const text = sensorCardText({ windspeed: ['5', 'm/s'] }, { units: { speed: 'mph', temperature: '°F' } });
+  assert.match(text, /^68 °F/);
+  assert.match(text, /1000 hPa 50 °F 11 mph 45 mph$/);
+});
+
+test('without a usable sensor unit the weather entity\'s unit applies', () => {
+  const options = { units: { temperature: '°F', speed: 'm/s' } };
+  for (const unit of [undefined, 'whatever']) {
+    const text = sensorCardText({ temp: ['10', unit], windspeed: ['18', unit], press: ['990', unit] }, options);
+    assert.match(text, /^50 °F/);
+    assert.match(text, /990 hPa 50 °F 5 m\/s 20 m\/s$/);
+  }
+  // An unavailable sensor falls back to the entity's value, so to its unit too.
+  assert.match(sensorCardText({ windspeed: ['unavailable', 'mph'] }), / 36 km\/h 72 km\/h$/);
+});

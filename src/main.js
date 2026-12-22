@@ -21,8 +21,11 @@ import {
 } from './dates.js';
 import {
   getPrecipitationAxisMax,
-  normalizePrecipitationUnit
+  normalizePrecipitationUnit,
+  PRESSURE_UNITS,
+  TEMPERATURE_UNITS
 } from './units.js';
+import { WIND_SPEED_UNITS } from './wind.js';
 import {
   autoRotateMs,
   forecastEntityId,
@@ -52,6 +55,13 @@ import './weather-chart-card-editor.js';
 import {Chart, registerables} from 'chart.js';
 import ChartDataLabels from 'chartjs-plugin-datalabels';
 Chart.register(...registerables, ChartDataLabels);
+
+// Units the card can convert from, by the weather entity's unit attribute.
+const CONVERTIBLE_UNITS = {
+  temperature_unit: TEMPERATURE_UNITS,
+  pressure_unit: PRESSURE_UNITS,
+  wind_speed_unit: WIND_SPEED_UNITS,
+};
 
 // Injected by the rollup build from package.json; 'dev' when run unbundled (tests).
 const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ : 'dev';
@@ -219,6 +229,25 @@ hasSensorState(hass, entityId) {
 
 readSensorState(hass, entityId, fallback) {
   return this.hasSensorState(hass, entityId) ? hass.states[entityId].state : fallback;
+}
+
+/**
+ * Unit a current value is read in: the custom sensor's own unit when that
+ * sensor supplies the value, otherwise the weather entity's. A sensor without a
+ * unit, or with one the card cannot convert, is taken to use the weather
+ * entity's unit.
+ * @param {string} configKey the sensor's config option, e.g. 'windspeed'
+ * @param {string} unitAttribute the weather entity's unit attribute
+ */
+sourceUnit(configKey, unitAttribute) {
+  const entityId = this.config[configKey];
+  if (this.hasSensorState(this._hass, entityId)) {
+    const unit = this._hass.states[entityId].attributes.unit_of_measurement;
+    if (CONVERTIBLE_UNITS[unitAttribute].includes(unit)) {
+      return unit;
+    }
+  }
+  return this.weather.attributes[unitAttribute];
 }
 
 /**

@@ -232,6 +232,8 @@ units:
 
 ### Units of Measurement
 
+Values from custom sensors are converted from the sensor's own unit. A sensor without a unit is taken to use the weather entity's.
+
 | Name                 | Type    | Default                  | Description                                                                                        |
 | -------------------- | ------- | -------------------------|--------------------------------------------------------------------------------------------------- |
 | pressure             | string  | hPa                      | Convert to 'hPa', 'mbar', 'kPa', 'mmHg', 'inHg' or 'psi'                                           |

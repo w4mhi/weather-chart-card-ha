@@ -4,6 +4,21 @@
 // Number.isFinite(Number(value)) would take a missing value for a real zero.
 export const hasNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 
+const PASCALS = {
+  'Pa': 1,
+  'hPa': 100,
+  'mbar': 100,
+  'cbar': 1000,
+  'kPa': 1000,
+  'bar': 100000,
+  'mmHg': 133.322387415,
+  'inHg': 3386.389,
+  'psi': 6894.757,
+};
+
+export const TEMPERATURE_UNITS = ['°C', '°F'];
+export const PRESSURE_UNITS = Object.keys(PASCALS);
+
 /**
  * Convert a pressure between any of the units Home Assistant reports, through
  * pascals, and round it for display. An unknown unit is shown unconverted,
@@ -15,20 +30,9 @@ export function formatPressure(value, fromUnit, toUnit = fromUnit) {
   if (value === undefined || value === null || value === '' || !Number.isFinite(numericValue)) {
     return { value, unit: toUnit || fromUnit };
   }
-  const toPascals = {
-    'Pa': 1,
-    'hPa': 100,
-    'mbar': 100,
-    'cbar': 1000,
-    'kPa': 1000,
-    'bar': 100000,
-    'mmHg': 133.322387415,
-    'inHg': 3386.389,
-    'psi': 6894.757,
-  };
   const decimals = { 'kPa': 1, 'cbar': 1, 'bar': 3, 'inHg': 2, 'psi': 2 };
-  const fromFactor = toPascals[fromUnit];
-  const toFactor = toPascals[toUnit];
+  const fromFactor = PASCALS[fromUnit];
+  const toFactor = PASCALS[toUnit];
   const unit = fromFactor && toFactor ? toUnit : fromUnit;
   const converted = fromFactor && toFactor ? numericValue * fromFactor / toFactor : numericValue;
   const places = decimals[unit] || 0;

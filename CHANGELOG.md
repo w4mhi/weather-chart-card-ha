@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Custom sensors (`temp`, `feels_like`, `dew_point`, `press`, `windspeed`, `wind_gust_speed`) were read in the weather entity's unit, so a 5 m/s wind sensor could show as 5 km/h. They are now converted from their own unit.
+
 ## 1.11.0
 
 ### Removed

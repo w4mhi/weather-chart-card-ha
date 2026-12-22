@@ -47,6 +47,8 @@ export function getWindDirIcon(deg) {
   }
 }
 
+export const WIND_SPEED_UNITS = ['km/h', 'm/s', 'mph', 'kn', 'ft/s', 'Bft', 'Beaufort'];
+
 export function calculateBeaufortScale(windSpeed, sourceUnit) {
   const numericWindSpeed = Number(windSpeed);
   if (!Number.isFinite(numericWindSpeed)) {
@@ -178,7 +180,7 @@ export function getWindWarningColor(windSpeed, sourceUnit, option) {
   }
   // Without a known unit calculateBeaufortScale() returns the raw value, which
   // would be compared as if it were a Beaufort force; skip colouring instead.
-  if (!['km/h', 'm/s', 'mph', 'kn', 'ft/s', 'Bft', 'Beaufort'].includes(sourceUnit)) {
+  if (!WIND_SPEED_UNITS.includes(sourceUnit)) {
     return null;
   }
   const levels = Array.isArray(option) ? option.map(Number) : [6, 8];

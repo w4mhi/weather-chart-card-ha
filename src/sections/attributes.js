@@ -17,24 +17,16 @@ export function renderAttributes(card) {
     [humidity, pressure, windSpeed, windDirection, uv_index, dew_point, wind_gust_speed, visibility]
       .map((value) => (value === null ? undefined : value));
 
-  let dWindSpeed = convertWindSpeed(windSpeed, card.unitSpeed, card.weather.attributes.wind_speed_unit);
+  let dWindSpeed = convertWindSpeed(windSpeed, card.unitSpeed, card.sourceUnit('windspeed', 'wind_speed_unit'));
   const dewPointNumber = Number(dew_point);
   let dDewPoint = dew_point;
   const dewPointDisplayUnit = card.unitTemperature || card.weather.attributes.temperature_unit;
   if (Number.isFinite(dewPointNumber)) {
-    dDewPoint = dewPointNumber;
-    if (card.unitTemperature && card.unitTemperature !== card.weather.attributes.temperature_unit) {
-      dDewPoint = convertTemperature(
-        dDewPoint,
-        card.weather.attributes.temperature_unit,
-        card.unitTemperature
-      );
-    }
-    dDewPoint = Math.round(dDewPoint);
+    dDewPoint = Math.round(convertTemperature(dewPointNumber, card.sourceUnit('dew_point', 'temperature_unit'), card.unitTemperature));
   }
-  const dWindGustSpeed = convertWindSpeed(wind_gust_speed, card.unitSpeed, card.weather.attributes.wind_speed_unit);
+  const dWindGustSpeed = convertWindSpeed(wind_gust_speed, card.unitSpeed, card.sourceUnit('wind_gust_speed', 'wind_speed_unit'));
 
-  const { value: dPressure, unit: pressureUnit } = formatPressure(pressure, card.weather.attributes.pressure_unit, card.unitPressure);
+  const { value: dPressure, unit: pressureUnit } = formatPressure(pressure, card.sourceUnit('press', 'pressure_unit'), card.unitPressure);
 
   const showHumidity = config.show_humidity !== false;
   const showPressure = config.show_pressure !== false;
