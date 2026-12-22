@@ -226,7 +226,7 @@ test('without auto-rotate only the forecast on screen stays subscribed', () => {
   card.syncForecastSubscriptions();
   card.handleForecastTypeToggle();
   assert.deepEqual(subscribed, ['daily', 'hourly']);
-  assert.deepEqual(Object.keys(card._forecastSubscriptions), ['hourly']);
+  assert.deepEqual(card._subscriptions.types, ['hourly']);
 });
 
 test('a single-point temperature gradient has a valid stop offset', () => {
@@ -300,7 +300,7 @@ test('config changes select the cached forecast before redrawing', async () => {
 
   assert.equal(card.forecasts, hourly);
   assert.equal(drawnForecasts.at(-1), hourly);
-  assert.deepEqual(Object.keys(card._forecastSubscriptions), ['hourly']);
+  assert.deepEqual(card._subscriptions.types, ['hourly']);
 });
 
 test('animated icons are bundled, in the configured style, with custom icons first', async () => {

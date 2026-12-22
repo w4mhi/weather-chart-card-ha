@@ -2,8 +2,7 @@ import locale from './locale.js';
 import {
   weatherIcons,
   weatherIconsDay,
-  weatherIconsNight,
-  WeatherEntityFeature
+  weatherIconsNight
 } from './const.js';
 import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS } from './defaults.js';
 import iconData from './icon-data.js';
@@ -42,6 +41,13 @@ import {
   hasNumber,
   normalizePrecipitationUnit
 } from './units.js';
+import {
+  autoRotateMs,
+  forecastEntityId,
+  ForecastSubscriptions,
+  supportsForecast,
+  visibleSlots
+} from './forecast.js';
 import { cardStyles } from './styles.js';
 import { GestureDetector, hasAction } from './actions.js';
 import {LitElement, html, nothing} from 'lit';
@@ -260,101 +266,33 @@ neededForecastTypes() {
   return [current, current === 'daily' ? 'hourly' : 'daily'];
 }
 
-/**
- * Open the subscriptions neededForecastTypes() asks for and close the rest,
- * including any whose forecast entity changed in the config.
- */
+/** Open the subscriptions neededForecastTypes() asks for and close the rest. */
 syncForecastSubscriptions() {
   if (!this._hass || !this._hass.connection) {
     return;
   }
-  this._forecastSubscriptions = this._forecastSubscriptions || {};
-  const needed = this.neededForecastTypes();
-  for (const type of Object.keys(this._forecastSubscriptions)) {
-    const subscription = this._forecastSubscriptions[type];
-    if (!needed.includes(type) || subscription.entityId !== this.getForecastEntityId(type)) {
-      this.unsubscribeForecastType(type);
-    }
-  }
-  for (const type of needed) {
-    if (!this._forecastSubscriptions[type]) {
-      this.subscribeForecastType(type);
-    }
-  }
+  this._subscriptions.sync(
+    this._hass.connection,
+    this.neededForecastTypes(),
+    (type) => this.getForecastEntityId(type),
+    (type) => this.forecastEntitySupports(type)
+  );
 }
 
-unsubscribeForecastType(type) {
-  const subscription = this._forecastSubscriptions && this._forecastSubscriptions[type];
-  if (!subscription) {
+/** A new forecast arrived: show it when its type is the one on screen. */
+onForecast(type, forecast) {
+  if (type !== this.currentForecastType()) {
     return;
   }
-  Promise.resolve(subscription.unsubscribe)
-    .then((unsub) => { if (typeof unsub === 'function') unsub(); })
-    .catch(() => {});
-  delete this._forecastSubscriptions[type];
-  // The cached payload stops updating once unsubscribed, so drop it.
-  if (this._forecastCache) {
-    delete this._forecastCache[type];
+  this.forecasts = forecast;
+  this.requestUpdate();
+  // Update the existing chart in place when possible; a full destroy+rebuild
+  // (drawChart) is only needed when there is no chart yet.
+  if (this.forecastChart) {
+    this.updateChart();
+  } else {
+    this.drawChart();
   }
-}
-
-unsubscribeForecastEvents() {
-  for (const type of Object.keys(this._forecastSubscriptions || {})) {
-    this.unsubscribeForecastType(type);
-  }
-}
-
-subscribeForecastType(type) {
-  const entityId = this.getForecastEntityId(type);
-
-  if (!this.forecastEntitySupports(type)) {
-    // set hass retries on every state update; report the problem once.
-    const key = `${entityId}|${type}`;
-    if (this._unsupportedForecastKey !== key) {
-      this._unsupportedForecastKey = key;
-      console.error(`Weather entity "${entityId}" does not support ${type} forecasts.`);
-    }
-    return;
-  }
-
-  this._forecastCache = this._forecastCache || {};
-  const callback = (event) => {
-    const forecast = event.forecast || [];
-    // Weather integrations frequently re-push an identical forecast on every
-    // entity state write. Skip the redundant redraw so low-power clients don't
-    // fall behind the websocket stream — Home Assistant drops the connection
-    // once its outbound queue reaches 4096 pending messages.
-    const signature = JSON.stringify(forecast);
-    const subscription = this._forecastSubscriptions[type];
-    if (!subscription || signature === subscription.signature) {
-      return;
-    }
-    subscription.signature = signature;
-    this._forecastCache[type] = forecast;
-    if (type !== this.currentForecastType()) {
-      return;
-    }
-    this.forecasts = forecast;
-    this.requestUpdate();
-    // Update the existing chart in place when possible; a full destroy+rebuild
-    // (drawChart) is only needed when there is no chart yet.
-    if (this.forecastChart) {
-      this.updateChart();
-    } else {
-      this.drawChart();
-    }
-  };
-
-  // A fresh subscription has no signature, so its first payload always renders.
-  this._forecastSubscriptions[type] = {
-    entityId,
-    signature: null,
-    unsubscribe: this._hass.connection.subscribeMessage(callback, {
-      type: "weather/subscribe_forecast",
-      forecast_type: type,
-      entity_id: entityId,
-    }),
-  };
 }
 
 handleForecastTypeToggle() {
@@ -379,7 +317,7 @@ handleForecastTypeToggle() {
 
   // Show the other type's forecast at once when its subscription is already
   // open (auto-rotate keeps both); otherwise subscribe and wait for it.
-  const cached = this._forecastCache && this._forecastCache[newType];
+  const cached = this._subscriptions.latest(newType);
   if (cached) {
     this.forecasts = cached;
   }
@@ -399,14 +337,8 @@ handleForecastTypeToggle() {
   });
 }
 
-  supportsFeature(feature) {
-    return (this.weather.attributes.supported_features & feature) !== 0;
-  }
-
   getForecastEntityId(type) {
-    const forecastConfig = this.config && this.config.forecast ? this.config.forecast : {};
-    const override = type === 'hourly' ? forecastConfig.hourly_entity : forecastConfig.daily_entity;
-    return override || this.config.entity;
+    return forecastEntityId(this.config, type);
   }
 
   getForecastEntityState(type) {
@@ -423,26 +355,12 @@ handleForecastTypeToggle() {
   }
 
   forecastEntitySupports(type) {
-    const state = this.getForecastEntityState(type);
-    if (!state || !state.attributes) {
-      return false;
-    }
-    const feature = type === 'hourly'
-      ? WeatherEntityFeature.FORECAST_HOURLY
-      : WeatherEntityFeature.FORECAST_DAILY;
-    return (state.attributes.supported_features & feature) !== 0;
+    return supportsForecast(this.getForecastEntityState(type), type);
   }
 
-  /**
-   * Auto-rotate interval in milliseconds: `auto_rotate` minutes (0-60) plus
-   * `auto_rotate_seconds` (0, 5, 10, 15 or 30). 0 means off.
-   */
+  /** Auto-rotate interval in milliseconds; 0 means off. */
   getAutoRotateMs() {
-    const forecast = (this.config && this.config.forecast) || {};
-    const minutes = Math.min(60, Math.max(0, parseInt(forecast.auto_rotate, 10) || 0));
-    const seconds = parseInt(forecast.auto_rotate_seconds, 10);
-    const validSeconds = WeatherChartCard.AUTO_ROTATE_SECONDS.includes(seconds) ? seconds : 0;
-    return (minutes * 60 + validSeconds) * 1000;
+    return autoRotateMs(this.config && this.config.forecast);
   }
 
   get _canAutoRotate() {
@@ -455,6 +373,7 @@ handleForecastTypeToggle() {
     super();
     this.resizeObserver = null;
     this.resizeInitialized = false;
+    this._subscriptions = new ForecastSubscriptions((type, forecast) => this.onForecast(type, forecast));
     this._gestures = new GestureDetector(
       (action) => this.handleCardAction(action),
       () => ({
@@ -531,7 +450,7 @@ handleForecastTypeToggle() {
     this.resizeInitialized = false;
     this.cancelAutoscroll();
     this.stopAutoRotate();
-    this.unsubscribeForecastEvents();
+    this._subscriptions.closeAll();
     this._gestures.dispose();
     if (this.clockInterval) {
       clearInterval(this.clockInterval);
@@ -840,7 +759,7 @@ async updated(changedProperties) {
 
     if (oldConfig) {
       this.syncForecastSubscriptions();
-      const cached = this._forecastCache && this._forecastCache[this.currentForecastType()];
+      const cached = this._subscriptions.latest(this.currentForecastType());
       if (cached) {
         this.forecasts = cached;
       }
@@ -1412,18 +1331,12 @@ drawChart({ config, language, weather, forecastItems } = this) {
 }
 
 /**
- * The forecast slots on screen: past slots dropped when autoscroll is on, then
- * limited to the number of columns that fit. The chart, the icon row, the wind
- * row and the extra rows all use this, so their columns stay aligned.
+ * The forecast slots on screen. The chart, the icon row, the wind row and the
+ * extra rows all use this, so their columns stay aligned.
  */
 getVisibleForecast(forecastItems = this.forecastItems) {
-  let forecast = this.forecasts || [];
-  if (this.config.autoscroll) {
-    const cutoff = (this.config.forecast.type === 'hourly' ? 1 : 24) * 60 * 60 * 1000;
-    const now = Date.now();
-    forecast = forecast.filter((item) => now - new Date(item.datetime).getTime() <= cutoff);
-  }
-  return forecast.slice(0, forecastItems);
+  const { autoscroll, forecast: { type } } = this.config;
+  return visibleSlots(this.forecasts, { autoscroll, type, count: forecastItems });
 }
 
 /**
@@ -2295,9 +2208,6 @@ renderLastUpdated() {
     return '\u2066' + text + '\u2069';
   }
 }
-
-// Second steps offered for auto-rotate, on top of whole minutes.
-WeatherChartCard.AUTO_ROTATE_SECONDS = [0, 5, 10, 15, 30];
 
 export default WeatherChartCard;
 
