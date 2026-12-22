@@ -365,6 +365,8 @@ The card automatically colors the high temperature line based on comfort levels 
 - **26-32°C / 79-90°F**: Orange (Hot)
 - **> 32°C / 90°F**: Red (Very Hot)
 
+On a light card background, the light blue, green, yellow and orange are darker so they stay readable.
+
 The night temperature line displays as a dashed line in solid color for easy distinction.
 
 **Enabled by default.** Example configuration:

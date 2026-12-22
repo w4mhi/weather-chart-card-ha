@@ -25,6 +25,17 @@ const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ 
 // Number.isFinite(Number(value)) would take a missing value for a real zero.
 const hasNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 
+// Gradient colors from cold to very hot: below 5, 15, 22, 26 and 32 °C, and
+// above. Pale colors vanish on a white card, so light cards get darker ones,
+// each with at least 3:1 contrast to white (#77).
+const GRADIENT_COLORS = {
+  dark: [[30, 136, 229], [129, 212, 250], [129, 199, 132], [255, 241, 118], [255, 167, 38], [244, 67, 54]],
+  light: [[30, 136, 229], [0, 151, 167], [67, 160, 71], [173, 140, 0], [239, 108, 0], [244, 67, 54]],
+};
+const GRADIENT_LIMITS_C = [5, 15, 22, 26, 32];
+// Where each color sits on a continuous scale (climate preset and adaptive).
+const GRADIENT_STOPS = [0, 0.25, 0.5, 0.68, 0.84, 1];
+
 // Validity of each timezone name seen, so a typo is checked and reported once.
 const timezoneValidity = {};
 const isValidTimezone = (timezone) => {
@@ -1455,6 +1466,27 @@ cancelAutoscroll() {
   }
 }
 
+/**
+ * Whether the card has a light background. Reads the variables ha-card takes
+ * its background from, not its computed color, which is still fading right
+ * after a theme switch. Without one opaque color (a gradient, a translucent or
+ * missing value) the theme's dark mode decides.
+ */
+hasLightBackground(style, ctx) {
+  const value = (style.getPropertyValue('--ha-card-background') || style.getPropertyValue('--card-background-color')).trim();
+  // The canvas turns any opaque CSS color into #rrggbb and ignores invalid ones.
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0)';
+  ctx.fillStyle = value;
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(ctx.fillStyle);
+  ctx.restore();
+  if (!hex) {
+    return !(this._hass && this._hass.themes && this._hass.themes.darkMode);
+  }
+  const [red, green, blue] = hex.slice(1).map((part) => (parseInt(part, 16) / 255) ** 2.2);
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.45;
+}
+
 getTemperatureColor(temp, unit) {
   return this.getTemperatureColorWithRange(temp, unit, null);
 }
@@ -1466,15 +1498,10 @@ getTemperatureColorWithRange(temp, unit, rangeC) {
     tempC = (temp - 32) * 5/9;
   }
 
+  const colors = this._lightBackground ? GRADIENT_COLORS.light : GRADIENT_COLORS.dark;
+
   if (rangeC && Number.isFinite(rangeC.min) && Number.isFinite(rangeC.max) && rangeC.max > rangeC.min) {
-    const palette = [
-      { stop: 0.0, rgb: [30, 136, 229] },
-      { stop: 0.25, rgb: [129, 212, 250] },
-      { stop: 0.5, rgb: [129, 199, 132] },
-      { stop: 0.68, rgb: [255, 241, 118] },
-      { stop: 0.84, rgb: [255, 167, 38] },
-      { stop: 1.0, rgb: [244, 67, 54] },
-    ];
+    const palette = colors.map((rgb, index) => ({ stop: GRADIENT_STOPS[index], rgb }));
 
     const normalized = Math.max(0, Math.min(1, (tempC - rangeC.min) / (rangeC.max - rangeC.min)));
 
@@ -1492,19 +1519,9 @@ getTemperatureColorWithRange(temp, unit, rangeC) {
   }
   
   // 6-level color spectrum
-  if (tempC < 5) {
-    return 'rgba(30, 136, 229, 1.0)';   // Cold - Dark Blue
-  } else if (tempC < 15) {
-    return 'rgba(129, 212, 250, 1.0)';  // Cool - Light Blue
-  } else if (tempC < 22) {
-    return 'rgba(129, 199, 132, 1.0)';  // Comfortable - Green
-  } else if (tempC < 26) {
-    return 'rgba(255, 241, 118, 1.0)';  // Pleasant/Warm - Yellow
-  } else if (tempC < 32) {
-    return 'rgba(255, 167, 38, 1.0)';   // Hot - Orange
-  } else {
-    return 'rgba(244, 67, 54, 1.0)';    // Very Hot - Red
-  }
+  const level = GRADIENT_LIMITS_C.findIndex((limit) => tempC < limit);
+  const [r, g, b] = colors[level < 0 ? colors.length - 1 : level];
+  return `rgba(${r}, ${g}, ${b}, 1.0)`;
 }
 
 getGradientPresetRangeC(preset = 'temperate') {
@@ -1674,9 +1691,8 @@ drawChart({ config, language, weather, forecastItems } = this) {
   // updateChart() swaps the data on this chart instance without rebuilding the
   // callbacks below, so they read the current slice from here, not `data`.
   this._chartData = data;
-  const tempColorRange = this.getTemperatureRangeC(data.tempHigh, tempUnit);
-  // Highs and lows have gaps (null) where a forecast item has none; keep them out of the axis range.
-  const temperatures = [...data.tempHigh, ...data.tempLow].filter(Number.isFinite);
+  // updateChart() refreshes this too, so the color callbacks read it from the card.
+  this._tempColorRange = this.getTemperatureRangeC(data.tempHigh, tempUnit);
   // Matches the x scale's `reverse` below.
   const xReversed = document.dir === 'rtl';
 
@@ -1693,6 +1709,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
   }
 
   const ctx = canvas.getContext('2d');
+  this._lightBackground = this.hasLightBackground(style, ctx);
 
   const precipMax = precipitationType === 'probability'
     ? 100
@@ -1714,7 +1731,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
       borderColor: config.forecast.use_color_thresholds 
         ? (context) => {
             if (context.chart.chartArea) {
-              return this.createTemperatureGradient(context.chart.data.datasets[0].data, tempUnit, context.chart.ctx, context.chart.chartArea, tempColorRange, 1, xReversed);
+              return this.createTemperatureGradient(context.chart.data.datasets[0].data, tempUnit, context.chart.ctx, context.chart.chartArea, this._tempColorRange, 1, xReversed);
             }
             return config.forecast.temperature1_color;
           }
@@ -1722,7 +1739,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
       backgroundColor: config.forecast.use_color_thresholds
         ? (context) => {
             if (context.chart.chartArea) {
-              return this.createTemperatureGradient(context.chart.data.datasets[0].data, tempUnit, context.chart.ctx, context.chart.chartArea, tempColorRange, 1, xReversed);
+              return this.createTemperatureGradient(context.chart.data.datasets[0].data, tempUnit, context.chart.ctx, context.chart.chartArea, this._tempColorRange, 1, xReversed);
             }
             return config.forecast.temperature1_color;
           }
@@ -1731,7 +1748,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
         borderColor: config.forecast.use_color_thresholds
           ? (ctx) => {
               const temp = ctx.p1.parsed.y;
-              return this.getTemperatureColorWithRange(temp, tempUnit, tempColorRange);
+              return this.getTemperatureColorWithRange(temp, tempUnit, this._tempColorRange);
             }
           : undefined,
       },
@@ -1742,7 +1759,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
             const chart = context.chart;
             let color = config.forecast.temperature_range_color;
             if (!color && config.forecast.use_color_thresholds && chart.chartArea) {
-              color = this.createTemperatureGradient(chart.data.datasets[0].data, tempUnit, chart.ctx, chart.chartArea, tempColorRange, 0.25, xReversed);
+              color = this.createTemperatureGradient(chart.data.datasets[0].data, tempUnit, chart.ctx, chart.chartArea, this._tempColorRange, 0.25, xReversed);
             }
             color = color || this.withAlpha(config.forecast.temperature1_color, 0.2);
             return { target: 1, above: color, below: color };
@@ -1838,7 +1855,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
       backgroundColor: 'transparent',
       borderColor: 'transparent',
       color: config.forecast.use_color_thresholds
-        ? (context) => this.getTemperatureColorWithRange(context.dataset.data[context.dataIndex], tempUnit, tempColorRange)
+        ? (context) => this.getTemperatureColorWithRange(context.dataset.data[context.dataIndex], tempUnit, this._tempColorRange)
         : (chart_text_color || config.forecast.temperature1_color),
       font: {
         size: parseInt(config.forecast.labels_font_size) + 1,
@@ -2017,8 +2034,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
         TempAxis: {
           position: 'left',
           beginAtZero: false,
-          suggestedMin: Math.min(...temperatures) - 5,
-          suggestedMax: Math.max(...temperatures) + 3,
+          ...this.getTemperatureAxisRange(data),
           grid: {
             display: false,
             drawTicks: false,
@@ -2241,6 +2257,18 @@ computeForecastData({ config, forecastItems } = this) {
   }
 }
 
+/**
+ * Range of the temperature axis, with room for the labels above the highest
+ * and below the lowest point. Gaps (null) are left out.
+ */
+getTemperatureAxisRange({ tempHigh, tempLow }) {
+  const temperatures = [...tempHigh, ...tempLow].filter(Number.isFinite);
+  if (!temperatures.length) {
+    return {};
+  }
+  return { suggestedMin: Math.min(...temperatures) - 5, suggestedMax: Math.max(...temperatures) + 3 };
+}
+
 updateChart({ forecasts, forecastChart } = this) {
   if (!forecasts || !forecasts.length) {
     return [];
@@ -2263,6 +2291,8 @@ updateChart({ forecasts, forecastChart } = this) {
     if (forecastChart.data.datasets[3]) {
       forecastChart.data.datasets[3].data = data.probability;
     }
+    Object.assign(forecastChart.options.scales.TempAxis, this.getTemperatureAxisRange(data));
+    this._tempColorRange = this.getTemperatureRangeC(data.tempHigh, this.unitTemperature || this._hass.config.unit_system.temperature);
     forecastChart.update();
   }
 }

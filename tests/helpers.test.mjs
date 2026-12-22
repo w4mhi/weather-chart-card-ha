@@ -859,3 +859,30 @@ test('#82 the editor notes a forecast without precipitation amounts', () => {
   assert.equal(answer([{ precipitation_probability: 40, precipitation: 0 }]), '');
   assert.equal(plainText(new Editor()._precipitationNote()), ''); // not known yet
 });
+
+test('#77 gradient colors stay readable on light and dark cards', () => {
+  const luminance = (rgb) => {
+    const [r, g, b] = rgb.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => {
+    const [dark, light] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    return (light + 0.05) / (dark + 0.05);
+  };
+  const card = makeCard();
+  for (const [light, background] of [[true, [255, 255, 255]], [false, [28, 28, 28]]]) {
+    card._lightBackground = light;
+    for (const range of [null, { min: -10, max: 35 }]) {
+      const colors = new Set();
+      for (let temp = -15; temp <= 40; temp += 0.5) {
+        const color = card.getTemperatureColorWithRange(temp, '°C', range);
+        colors.add(color);
+        const ratio = contrast(color.match(/[\d.]+/g).slice(0, 3).map(Number), background);
+        assert.ok(ratio >= 3, `${temp}°C ${color} on ${background}: ${ratio.toFixed(2)}`);
+      }
+      if (!range) assert.equal(colors.size, 6);
+    }
+  }
+  // Dark cards keep the original yellow.
+  assert.equal(card.getTemperatureColorWithRange(24, '°C', null), 'rgba(255, 241, 118, 1.0)');
+});

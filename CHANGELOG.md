@@ -19,6 +19,8 @@
 - Without a usable `sun.sun`, the current condition always had its daytime icon. Day or night is now calculated for the home location.
 - An invalid `timezone` or `sun_timezone` broke the card. It is now ignored, with a console warning, in favour of the Home Assistant timezone.
 - With `precipitation_type: rainfall`, a forecast without any precipitation amount (e.g. Environment Canada) left the bars empty. The bars now show its probability, and the editor says why (#82).
+- After a forecast update the temperature axis and the adaptive gradient kept the range of the first forecast, so the label of a new highest day could overlap the date row (#81).
+- The temperature gradient was hard to read on light themes, the yellow most of all. Light cards now use darker light blue, green, yellow and orange; dark cards look the same as before (#77).
 
 ## 1.10.0
 

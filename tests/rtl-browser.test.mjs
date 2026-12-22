@@ -533,3 +533,117 @@ test('#82 bars switch between probability and amounts with the forecast', async 
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });
+
+test('#81 the temperature axis and colors follow a forecast update', async () => {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.route('**/*', route => route.fulfill({contentType:'text/html', body:'<!doctype html><html></html>'}));
+    await page.goto('http://stale-axis.test/');
+    await page.addScriptTag({content:bundle});
+    await page.evaluate(() => {
+      const card = document.createElement('weather-chart-card-ha');
+      card.setConfig({entity:'weather.home', forecast:{style:'style2', gradient_mode:'adaptive', disable_animation:true, number_of_forecasts:4}});
+      card.hass = {
+        language:'en', config:{time_zone:'UTC', unit_system:{temperature:'°C', length:'km'}},
+        states:{'weather.home':{state:'sunny', attributes:{temperature:10, temperature_unit:'°C', supported_features:3}}},
+        connection:{subscribeMessage(callback) {
+          window.push = highs => callback({forecast:highs.map((temperature, i) => ({datetime:`2026-12-2${i}T12:00:00Z`, temperature, templow:temperature - 8, precipitation:0, condition:'sunny'}))});
+          setTimeout(() => window.push([10, 11, 12, 13]), 0);
+          return Promise.resolve(() => {});
+        }},
+      };
+      document.body.append(card);
+      window.card = card;
+    });
+    await page.waitForFunction(() => window.card.forecastChart);
+    const read = () => page.evaluate(() => {
+      const chart = window.card.forecastChart;
+      const dataset = chart.data.datasets[0];
+      const {min, max} = chart.scales.TempAxis;
+      return {
+        room: [Math.min(...chart.data.datasets[1].data) - min, max - Math.max(...dataset.data)],
+        colors: dataset.data.map((_, dataIndex) => dataset.datalabels.color({dataset, dataIndex})),
+      };
+    });
+    for (const highs of [[20, 24, 28, 33], [-9, -6, -4, -1]]) {
+      const updated = await page.evaluate(highs => {
+        const chart = window.card.forecastChart;
+        window.push(highs);
+        return chart === window.card.forecastChart;
+      }, highs);
+      assert.ok(updated, 'updates the chart in place');
+      const after = await read();
+      assert.ok(after.room[0] >= 5 && after.room[1] >= 3, `room below and above: ${after.room}`);
+      // The same picture as a chart built from this forecast.
+      await page.evaluate(() => window.card.drawChart());
+      assert.deepEqual(after, await read());
+    }
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test('#77 the gradient follows the card background', async () => {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.route('**/*', route => route.fulfill({contentType:'text/html', body:'<!doctype html><html></html>'}));
+    await page.goto('http://card-background.test/');
+    await page.addScriptTag({content:bundle});
+    await page.evaluate(() => {
+      const card = document.createElement('weather-chart-card-ha');
+      card.setConfig({entity:'weather.home', forecast:{disable_animation:true}});
+      window.setHass = darkMode => { card.hass = {
+        language:'en', themes:{darkMode}, config:{time_zone:'UTC', unit_system:{temperature:'°C', length:'km'}},
+        states:{'weather.home':{state:'sunny', attributes:{temperature:24, temperature_unit:'°C', supported_features:3}}},
+        connection:{subscribeMessage(callback) {
+          setTimeout(() => callback({forecast:[{datetime:'2026-12-22T12:00:00Z', temperature:24, templow:15, precipitation:0, condition:'sunny'}]}), 0);
+          return Promise.resolve(() => {});
+        }},
+      }; };
+      window.setHass(false);
+      document.body.append(card);
+      window.card = card;
+    });
+    await page.waitForFunction(() => window.card.forecastChart);
+    const yellow = 'rgba(255, 241, 118, 1.0)';
+    const labelColor = (vars, darkMode) => page.evaluate(async ({vars, darkMode}) => {
+      window.card.removeAttribute('style');
+      for (const [name, value] of Object.entries(vars)) window.card.style.setProperty(name, value);
+      window.setHass(darkMode);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.card.drawChart();
+      const dataset = window.card.forecastChart.data.datasets[0];
+      return dataset.datalabels.color({dataset, dataIndex:0});
+    }, {vars, darkMode});
+    const card = '--card-background-color';
+    const haCard = '--ha-card-background';
+    for (const [vars, darkMode, light] of [
+      [{[card]:'#fff'}, false, true],
+      [{[card]:'white'}, true, true], // the card itself wins over the theme's mode
+      [{[card]:'#1c1c1c'}, false, false],
+      [{[card]:'hsl(210, 20%, 12%)'}, false, false],
+      [{[card]:'#fff', [haCard]:'rgb(20, 20, 20)'}, false, false],
+      // No single opaque color to judge: go by the theme's mode.
+      [{[haCard]:'linear-gradient(red, blue)'}, false, true],
+      [{[haCard]:'rgba(255, 255, 255, 0.1)'}, true, false],
+      [{}, false, true],
+      [{}, true, false],
+      [{}, undefined, true], // Home Assistant's own default is light
+    ]) {
+      const color = await labelColor(vars, darkMode);
+      assert.equal(color !== yellow, light, JSON.stringify({vars, darkMode, color}));
+    }
+    // Switching the theme redraws in the other palette by itself.
+    const switched = await page.evaluate(async () => {
+      window.setHass(true);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const dataset = window.card.forecastChart.data.datasets[0];
+      return dataset.datalabels.color({dataset, dataIndex:0});
+    });
+    assert.equal(switched, yellow);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
