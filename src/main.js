@@ -8,6 +8,13 @@ import {
 import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS } from './defaults.js';
 import iconData from './icon-data.js';
 import {
+  getTemperatureRangeC,
+  hasLightBackground,
+  temperatureColor,
+  temperatureGradient,
+  withAlpha
+} from './colors.js';
+import {
   isDaytime,
   isSlotDaytime,
   nextSunTimes
@@ -51,17 +58,6 @@ const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ 
 if (CARD_VERSION !== 'dev') {
   console.info(`weather-chart-card-ha ${CARD_VERSION}`);
 }
-
-// Gradient colors from cold to very hot: below 5, 15, 22, 26 and 32 °C, and
-// above. Pale colors vanish on a white card, so light cards get darker ones,
-// each with at least 3:1 contrast to white (#77).
-const GRADIENT_COLORS = {
-  dark: [[30, 136, 229], [129, 212, 250], [129, 199, 132], [255, 241, 118], [255, 167, 38], [244, 67, 54]],
-  light: [[30, 136, 229], [0, 151, 167], [67, 160, 71], [173, 140, 0], [239, 108, 0], [244, 67, 54]],
-};
-const GRADIENT_LIMITS_C = [5, 15, 22, 26, 32];
-// Where each color sits on a continuous scale (climate preset and adaptive).
-const GRADIENT_STOPS = [0, 0.25, 0.5, 0.68, 0.84, 1];
 
 class WeatherChartCard extends LitElement {
 
@@ -900,172 +896,13 @@ cancelAutoscroll() {
   }
 }
 
-/**
- * Whether the card has a light background. Reads the variables ha-card takes
- * its background from, not its computed color, which is still fading right
- * after a theme switch. Without one opaque color (a gradient, a translucent or
- * missing value) the theme's dark mode decides.
- */
-hasLightBackground(style, ctx) {
-  const value = (style.getPropertyValue('--ha-card-background') || style.getPropertyValue('--card-background-color')).trim();
-  // The canvas turns any opaque CSS color into #rrggbb and ignores invalid ones.
-  ctx.save();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0)';
-  ctx.fillStyle = value;
-  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(ctx.fillStyle);
-  ctx.restore();
-  if (!hex) {
-    return !(this._hass && this._hass.themes && this._hass.themes.darkMode);
-  }
-  const [red, green, blue] = hex.slice(1).map((part) => (parseInt(part, 16) / 255) ** 2.2);
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.45;
-}
-
-getTemperatureColor(temp, unit) {
-  return this.getTemperatureColorWithRange(temp, unit, null);
-}
-
+// Gradient colors for the card's own background.
 getTemperatureColorWithRange(temp, unit, rangeC) {
-  // Convert to Celsius for consistent thresholds
-  let tempC = temp;
-  if (unit === '°F') {
-    tempC = (temp - 32) * 5/9;
-  }
-
-  const colors = this._lightBackground ? GRADIENT_COLORS.light : GRADIENT_COLORS.dark;
-
-  if (rangeC && Number.isFinite(rangeC.min) && Number.isFinite(rangeC.max) && rangeC.max > rangeC.min) {
-    const palette = colors.map((rgb, index) => ({ stop: GRADIENT_STOPS[index], rgb }));
-
-    const normalized = Math.max(0, Math.min(1, (tempC - rangeC.min) / (rangeC.max - rangeC.min)));
-
-    for (let i = 0; i < palette.length - 1; i++) {
-      const start = palette[i];
-      const end = palette[i + 1];
-      if (normalized >= start.stop && normalized <= end.stop) {
-        const localT = (normalized - start.stop) / (end.stop - start.stop || 1);
-        const r = Math.round(start.rgb[0] + (end.rgb[0] - start.rgb[0]) * localT);
-        const g = Math.round(start.rgb[1] + (end.rgb[1] - start.rgb[1]) * localT);
-        const b = Math.round(start.rgb[2] + (end.rgb[2] - start.rgb[2]) * localT);
-        return `rgba(${r}, ${g}, ${b}, 1.0)`;
-      }
-    }
-  }
-  
-  // 6-level color spectrum
-  const level = GRADIENT_LIMITS_C.findIndex((limit) => tempC < limit);
-  const [r, g, b] = colors[level < 0 ? colors.length - 1 : level];
-  return `rgba(${r}, ${g}, ${b}, 1.0)`;
-}
-
-getGradientPresetRangeC(preset = 'temperate') {
-  const presetRanges = {
-    temperate: { min: -10, max: 35 },
-    continental: { min: -30, max: 35 },
-    subarctic: { min: -45, max: 20 },
-    polar: { min: -55, max: 10 },
-    hot_arid: { min: 0, max: 50 },
-  };
-
-  return presetRanges[preset] || presetRanges.temperate;
-}
-
-getAdaptiveTemperatureRangeC(data, unit) {
-  const values = (data || [])
-    .map((value) => {
-      if (!Number.isFinite(value)) {
-        return null;
-      }
-      return unit === '°F' ? ((value - 32) * 5 / 9) : value;
-    })
-    .filter((value) => value !== null)
-    .sort((a, b) => a - b);
-
-  if (values.length < 4) {
-    return null;
-  }
-
-  const low = values[Math.floor((values.length - 1) * 0.1)];
-  const high = values[Math.ceil((values.length - 1) * 0.9)];
-  let min = low;
-  let max = high;
-
-  if (max - min < 8) {
-    const center = (min + max) / 2;
-    min = center - 4;
-    max = center + 4;
-  }
-
-  const padding = Math.max(1.5, (max - min) * 0.1);
-  min = Math.max(-60, min - padding);
-  max = Math.min(55, max + padding);
-
-  if (max - min < 2) {
-    return null;
-  }
-
-  return { min, max };
-}
-
-getTemperatureRangeC(data, unit) {
-  const forecastConfig = (this.config && this.config.forecast) ? this.config.forecast : {};
-  const gradientMode = forecastConfig.gradient_mode || 'classic';
-  const gradientPreset = forecastConfig.gradient_preset || 'temperate';
-
-  if (gradientMode === 'climate_preset') {
-    return this.getGradientPresetRangeC(gradientPreset);
-  }
-
-  if (gradientMode === 'adaptive') {
-    const adaptiveRange = this.getAdaptiveTemperatureRangeC(data, unit);
-    if (adaptiveRange) {
-      return adaptiveRange;
-    }
-    return this.getGradientPresetRangeC(gradientPreset);
-  }
-
-  return null;
+  return temperatureColor(temp, unit, rangeC, this._lightBackground);
 }
 
 createTemperatureGradient(data, unit, ctx, chartArea, rangeC = null, alpha = 1, reverse = false) {
-  if (!chartArea) {
-    return null;
-  }
-  
-  const gradient = ctx.createLinearGradient(chartArea.left, 0, chartArea.right, 0);
-  const dataLength = data.length;
-  
-  for (let i = 0; i < dataLength; i++) {
-    if (!Number.isFinite(data[i])) {
-      continue; // a gap has no color
-    }
-    // A reversed (RTL) x scale puts the first forecast on the right.
-    const offset = dataLength === 1 ? 0 : i / (dataLength - 1);
-    const position = reverse ? 1 - offset : offset;
-    const color = this.getTemperatureColorWithRange(data[i], unit, rangeC);
-    gradient.addColorStop(position, alpha === 1 ? color : this.withAlpha(color, alpha));
-  }
-  
-  return gradient;
-}
-
-/**
- * The same color at another opacity, for rgb(), rgba() and hex colors. Other
- * CSS colors (names, hsl, variables) come back as a neutral translucent grey.
- */
-withAlpha(color, alpha) {
-  const value = String(color || '').trim();
-  const rgb = value.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
-  if (rgb) {
-    return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})`;
-  }
-  const hex = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if (hex) {
-    const digits = hex[1].length === 3 ? hex[1].replace(/./g, '$&$&') : hex[1];
-    const [r, g, b] = [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16));
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-  return `rgba(127, 127, 127, ${alpha})`;
+  return temperatureGradient(data, unit, ctx, chartArea, { rangeC, alpha, reverse, light: this._lightBackground });
 }
 
 /**
@@ -1126,7 +963,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
   // callbacks below, so they read the current slice from here, not `data`.
   this._chartData = data;
   // updateChart() refreshes this too, so the color callbacks read it from the card.
-  this._tempColorRange = this.getTemperatureRangeC(data.tempHigh, tempUnit);
+  this._tempColorRange = getTemperatureRangeC(data.tempHigh, tempUnit, config.forecast);
   // Matches the x scale's `reverse` below.
   const xReversed = document.dir === 'rtl';
 
@@ -1143,7 +980,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
   }
 
   const ctx = canvas.getContext('2d');
-  this._lightBackground = this.hasLightBackground(style, ctx);
+  this._lightBackground = hasLightBackground(style, ctx, this._hass.themes && this._hass.themes.darkMode);
 
   const precipMax = precipitationType === 'probability'
     ? 100
@@ -1195,7 +1032,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
             if (!color && config.forecast.use_color_thresholds && chart.chartArea) {
               color = this.createTemperatureGradient(chart.data.datasets[0].data, tempUnit, chart.ctx, chart.chartArea, this._tempColorRange, 0.25, xReversed);
             }
-            color = color || this.withAlpha(config.forecast.temperature1_color, 0.2);
+            color = color || withAlpha(config.forecast.temperature1_color, 0.2);
             return { target: 1, above: color, below: color };
           }
         : false,
@@ -1713,7 +1550,7 @@ updateChart({ forecasts, forecastChart } = this) {
       forecastChart.data.datasets[3].data = data.probability;
     }
     Object.assign(forecastChart.options.scales.TempAxis, this.getTemperatureAxisRange(data));
-    this._tempColorRange = this.getTemperatureRangeC(data.tempHigh, this.unitTemperature || this._hass.config.unit_system.temperature);
+    this._tempColorRange = getTemperatureRangeC(data.tempHigh, this.unitTemperature || this._hass.config.unit_system.temperature, this.config.forecast);
     forecastChart.update();
   }
 }

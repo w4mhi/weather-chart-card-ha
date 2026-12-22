@@ -6,6 +6,7 @@ globalThis.window = globalThis;
 const { default: WeatherChartCard } = await import('../src/main.js');
 const { DEFAULTS, FORECAST_DEFAULTS, configValue } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
+const { withAlpha } = await import('../src/colors.js');
 const { getZonedDateIndices, languageAndScript } = await import('../src/dates.js');
 const { convertWindSpeed, getWindDirIcon, getWindWarningColor } = await import('../src/wind.js');
 const { formatPressure, getPrecipitationAxisMax } = await import('../src/units.js');
@@ -404,12 +405,11 @@ test('hourly slots are night between sunset and sunrise at the card location', (
 });
 
 test('withAlpha re-tints rgb, rgba and hex colors', () => {
-  const card = makeCard();
-  assert.equal(card.withAlpha('rgba(255, 152, 0, 1.0)', 0.2), 'rgba(255, 152, 0, 0.2)');
-  assert.equal(card.withAlpha('rgb(1,2,3)', 0.5), 'rgba(1, 2, 3, 0.5)');
-  assert.equal(card.withAlpha('#f80', 0.2), 'rgba(255, 136, 0, 0.2)');
-  assert.equal(card.withAlpha('#4473a0', 0.2), 'rgba(68, 115, 160, 0.2)');
-  assert.equal(card.withAlpha('orange', 0.2), 'rgba(127, 127, 127, 0.2)');
+  assert.equal(withAlpha('rgba(255, 152, 0, 1.0)', 0.2), 'rgba(255, 152, 0, 0.2)');
+  assert.equal(withAlpha('rgb(1,2,3)', 0.5), 'rgba(1, 2, 3, 0.5)');
+  assert.equal(withAlpha('#f80', 0.2), 'rgba(255, 136, 0, 0.2)');
+  assert.equal(withAlpha('#4473a0', 0.2), 'rgba(68, 115, 160, 0.2)');
+  assert.equal(withAlpha('orange', 0.2), 'rgba(127, 127, 127, 0.2)');
 });
 
 test('round_temp rounds the current temperature and feels like too', () => {
