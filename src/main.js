@@ -20,6 +20,10 @@ const bundledIconUris = {};
 
 // Injected by the rollup build from package.json; 'dev' when run unbundled (tests).
 const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ : 'dev';
+// Not shown on the card, so bug reports can still name the loaded version.
+if (CARD_VERSION !== 'dev') {
+  console.info(`weather-chart-card-ha ${CARD_VERSION}`);
+}
 
 // Whether a value holds a number. Number(null) and Number('') are 0, so a plain
 // Number.isFinite(Number(value)) would take a missing value for a real zero.
@@ -2529,16 +2533,6 @@ updateChart({ forecasts, forecastChart } = this) {
           line-clamp: 3;
           overflow: hidden;
         }
-        .card-version {
-          /* In the flow, not absolute: an overlay covered the last row (wind, icons). */
-          padding: 0 6px 2px;
-          text-align: right; /* physical, not end: bottom-right in RTL too */
-          font-size: 9px;
-          line-height: 1;
-          color: var(--secondary-text-color);
-          opacity: 0.6;
-          pointer-events: none;
-        }
         .updated {
           font-size: 13px;
           align-items: right;
@@ -2632,7 +2626,6 @@ updateChart({ forecasts, forecastChart } = this) {
           ${this.renderExtraRows()}
           ${this.renderLastUpdated()}
         </div>
-        ${config.show_version === false ? '' : html`<div class="card-version">v${CARD_VERSION}</div>`}
       </ha-card>
     `;
   }
