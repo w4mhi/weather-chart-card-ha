@@ -1,6 +1,5 @@
 import locale from './locale.js';
 import {
-  cardinalDirectionsIcon,
   weatherIcons,
   weatherIconsDay,
   weatherIconsNight,
@@ -8,6 +7,11 @@ import {
 } from './const.js';
 import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS } from './defaults.js';
 import iconData from './icon-data.js';
+import {
+  convertWindSpeed,
+  getWindDirIcon,
+  getWindWarningColor
+} from './wind.js';
 import {
   convertPrecipitation,
   convertTemperature,
@@ -1067,52 +1071,6 @@ getLocalizedMonthNameShort(date, timezone) {
     img.parentNode.replaceChild(haIcon, img);
   }
 
-getWindDirIcon(deg) {
-  if (typeof deg === 'number') {
-    return cardinalDirectionsIcon[parseInt((deg + 22.5) / 45.0)];
-  } else {
-    var i = 9;
-    switch (deg) {
-      case "NNW":
-      case "N":
-        i = 0;
-        break;
-      case "NNE":
-      case "NE":
-        i = 1;
-        break;
-      case "ENE":
-      case "E":
-        i = 2;
-        break;
-      case "ESE":
-      case "SE":
-        i = 3;
-        break;
-      case "SSE":
-      case "S":
-        i = 4;
-        break;
-      case "SSW":
-      case "SW":
-        i = 5;
-        break;
-      case "WSW":
-      case "W":
-        i = 6;
-        break;
-      case "WNW":
-      case "NW":
-        i = 7;
-        break;
-      default:
-        // Unknown or missing bearing: there is no arrow to point.
-        return null;
-    }
-    return cardinalDirectionsIcon[i];
-  }
-}
-
 // Compact direction name for the narrow forecast columns: N-NW becomes NNW.
 getWindDirLabel(deg) {
   if (deg === undefined || deg === null || deg === '') {
@@ -1128,124 +1086,6 @@ getWindDir(deg) {
   } else {
     return deg;
   }
-}
-
-calculateBeaufortScale(windSpeed, sourceUnit = this.weather && this.weather.attributes && this.weather.attributes.wind_speed_unit) {
-  const numericWindSpeed = Number(windSpeed);
-  if (!Number.isFinite(numericWindSpeed)) {
-    return windSpeed;
-  }
-
-  // The source is already on the Beaufort scale. Home Assistant reports this
-  // unit as 'Beaufort'; some setups/sensors use the short 'Bft'. Either way the
-  // value is already a Beaufort number, so return it unchanged (rounded).
-  if (sourceUnit === 'Bft' || sourceUnit === 'Beaufort') {
-    return Math.round(numericWindSpeed);
-  }
-
-  const unitConversion = {
-    'km/h': 1,
-    'm/s': 3.6,
-    'mph': 1.60934,
-    'kn': 1.852,
-    'ft/s': 1.09728,
-  };
-
-  const conversionFactor = sourceUnit ? unitConversion[sourceUnit] : undefined;
-
-  // Unknown/missing source unit: we can't compute Beaufort, but throwing here
-  // would bubble out of render() and blank the whole card. Degrade gracefully
-  // by returning the value unchanged instead.
-  if (typeof conversionFactor !== 'number') {
-    console.warn(`weather-chart-card-ha: cannot convert wind speed from "${sourceUnit}" to Beaufort; showing the value unchanged.`);
-    return Math.round(numericWindSpeed);
-  }
-
-  const windSpeedInKmPerHour = numericWindSpeed * conversionFactor;
-
-  if (windSpeedInKmPerHour < 1) return 0;
-  else if (windSpeedInKmPerHour < 6) return 1;
-  else if (windSpeedInKmPerHour < 12) return 2;
-  else if (windSpeedInKmPerHour < 20) return 3;
-  else if (windSpeedInKmPerHour < 29) return 4;
-  else if (windSpeedInKmPerHour < 39) return 5;
-  else if (windSpeedInKmPerHour < 50) return 6;
-  else if (windSpeedInKmPerHour < 62) return 7;
-  else if (windSpeedInKmPerHour < 75) return 8;
-  else if (windSpeedInKmPerHour < 89) return 9;
-  else if (windSpeedInKmPerHour < 103) return 10;
-  else if (windSpeedInKmPerHour < 118) return 11;
-  else return 12;
-}
-
-/**
- * Representative wind speed (m/s) for a Beaufort force number, using the
- * accepted empirical relationship v = 0.836 * B^1.5. Beaufort is a range-based
- * scale, so this returns a typical mid-range speed for the force rather than an
- * exact value.
- */
-beaufortToMetersPerSecond(beaufort) {
-  const b = Number(beaufort);
-  if (!Number.isFinite(b) || b <= 0) {
-    return 0;
-  }
-  return 0.836 * Math.pow(b, 1.5);
-}
-
-convertWindSpeed(windSpeed, targetUnit = this.unitSpeed, sourceUnit = this.weather && this.weather.attributes && this.weather.attributes.wind_speed_unit) {
-  const numericWindSpeed = Number(windSpeed);
-
-  if (!Number.isFinite(numericWindSpeed)) {
-    return windSpeed;
-  }
-
-  if (!targetUnit || !sourceUnit || targetUnit === sourceUnit) {
-    return Math.round(numericWindSpeed);
-  }
-
-  // Home Assistant reports Beaufort-scale wind as 'Beaufort'; some sensors use
-  // the short 'Bft'. Treat both as the same scale.
-  const sourceIsBeaufort = sourceUnit === 'Bft' || sourceUnit === 'Beaufort';
-
-  if (targetUnit === 'Bft' || targetUnit === 'Beaufort') {
-    return this.calculateBeaufortScale(numericWindSpeed, sourceUnit);
-  }
-
-  const metersPerSecondToTarget = {
-    'm/s': 1,
-    'km/h': 3.6,
-    'mph': 2.2369362920544,
-    'kn': 1.9438444924406,
-    'ft/s': 3.2808398950131,
-  };
-
-  const fromMetersPerSecond = metersPerSecondToTarget[targetUnit];
-
-  // Beaufort is a scale, not an exact speed, so map each force to a
-  // representative wind speed (m/s) before converting to the target unit.
-  if (sourceIsBeaufort) {
-    if (!fromMetersPerSecond) {
-      return Math.round(numericWindSpeed);
-    }
-    const metersPerSecond = this.beaufortToMetersPerSecond(numericWindSpeed);
-    return Math.round(metersPerSecond * fromMetersPerSecond);
-  }
-
-  const sourceToMetersPerSecond = {
-    'm/s': 1,
-    'km/h': 1 / 3.6,
-    'mph': 0.44704,
-    'kn': 0.514444,
-    'ft/s': 0.3048,
-  };
-
-  const toMetersPerSecond = sourceToMetersPerSecond[sourceUnit];
-
-  if (!toMetersPerSecond || !fromMetersPerSecond) {
-    return Math.round(numericWindSpeed);
-  }
-
-  return Math.round(numericWindSpeed * toMetersPerSecond * fromMetersPerSecond);
 }
 
 getSourcePrecipitationUnit() {
@@ -2727,7 +2567,7 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
     [humidity, pressure, windSpeed, windDirection, uv_index, dew_point, wind_gust_speed, visibility]
       .map((value) => (value === null ? undefined : value));
 
-  let dWindSpeed = this.convertWindSpeed(windSpeed);
+  let dWindSpeed = convertWindSpeed(windSpeed, this.unitSpeed, this.weather.attributes.wind_speed_unit);
   const dewPointNumber = Number(dew_point);
   let dDewPoint = dew_point;
   const dewPointDisplayUnit = this.unitTemperature || this.weather.attributes.temperature_unit;
@@ -2742,7 +2582,7 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
     }
     dDewPoint = Math.round(dDewPoint);
   }
-  const dWindGustSpeed = this.convertWindSpeed(wind_gust_speed);
+  const dWindGustSpeed = convertWindSpeed(wind_gust_speed, this.unitSpeed, this.weather.attributes.wind_speed_unit);
 
   const { value: dPressure, unit: pressureUnit } = formatPressure(pressure, this.weather.attributes.pressure_unit, this.unitPressure);
 
@@ -2798,7 +2638,7 @@ return html`
       ${((showWindDirection && windDirection !== undefined) || (showWindSpeed && dWindSpeed !== undefined)) ? html`
         <div>
           ${showWindDirection && windDirection !== undefined && windDirection !== null ? html`
-            ${this.getWindDirIcon(windDirection) ? html`<ha-icon icon="hass:${this.getWindDirIcon(windDirection)}"></ha-icon> ` : ''}<span class="wind-direction">${this.getWindDir(windDirection)}</span> <br>
+            ${getWindDirIcon(windDirection) ? html`<ha-icon icon="hass:${getWindDirIcon(windDirection)}"></ha-icon> ` : ''}<span class="wind-direction">${this.getWindDir(windDirection)}</span> <br>
           ` : ''}
           ${showWindSpeed && dWindSpeed !== undefined ? html`
             <ha-icon icon="hass:weather-windy"></ha-icon>
@@ -2933,7 +2773,7 @@ renderWind({ config, weather, windSpeed, windDirection, forecastItems } = this) 
       ${forecast.map((item) => {
         const hasSpeed = hasNumber(item.wind_speed);
         const bearingIcon = item.wind_bearing !== undefined && item.wind_bearing !== null
-          ? this.getWindDirIcon(item.wind_bearing)
+          ? getWindDirIcon(item.wind_bearing)
           : null;
 
         // An individual gap still needs its column, or the row stops lining up
@@ -2942,8 +2782,8 @@ renderWind({ config, weather, windSpeed, windDirection, forecastItems } = this) 
           return html`<div class="wind-detail"></div>`;
         }
 
-        const dWindSpeed = this.convertWindSpeed(item.wind_speed, this.unitSpeed, forecastWindUnit);
-        const warningColor = hasSpeed ? this.getWindWarningColor(item.wind_speed, forecastWindUnit) : null;
+        const dWindSpeed = convertWindSpeed(item.wind_speed, this.unitSpeed, forecastWindUnit);
+        const warningColor = hasSpeed ? getWindWarningColor(item.wind_speed, forecastWindUnit, config.forecast.wind_warning) : null;
         // The arrow shows where the wind blows to; the name says where it comes
         // from, as forecasts word it. Together they cannot be misread.
         const directionLabel = showDirection && bearingIcon ? this.getWindDirLabel(item.wind_bearing) : null;
@@ -2963,37 +2803,6 @@ renderWind({ config, weather, windSpeed, windDirection, forecastItems } = this) 
       })}
     </div>
   `;
-}
-
-/**
- * Optional warning colour for the wind forecast, by Beaufort force:
- *   forecast:
- *     wind_warning: true          # default levels: 6 (strong wind) and 8 (gale)
- *     wind_warning: [6, 8]        # or explicit levels [warning, danger]
- * Returns null below the first level or when disabled.
- */
-getWindWarningColor(windSpeed, sourceUnit) {
-  const option = this.config.forecast.wind_warning;
-  if (!option) {
-    return null;
-  }
-  // Without a known unit calculateBeaufortScale() returns the raw value, which
-  // would be compared as if it were a Beaufort force; skip colouring instead.
-  if (!['km/h', 'm/s', 'mph', 'kn', 'ft/s', 'Bft', 'Beaufort'].includes(sourceUnit)) {
-    return null;
-  }
-  const levels = Array.isArray(option) ? option.map(Number) : [6, 8];
-  const beaufort = Number(this.calculateBeaufortScale(windSpeed, sourceUnit));
-  if (!Number.isFinite(beaufort)) {
-    return null;
-  }
-  if (Number.isFinite(levels[1]) && beaufort >= levels[1]) {
-    return 'var(--error-color, #db4437)';
-  }
-  if (Number.isFinite(levels[0]) && beaufort >= levels[0]) {
-    return 'var(--warning-color, #ff9800)';
-  }
-  return null;
 }
 
 getExtraRows() {

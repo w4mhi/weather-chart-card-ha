@@ -6,6 +6,7 @@ globalThis.window = globalThis;
 const { default: WeatherChartCard } = await import('../src/main.js');
 const { DEFAULTS, FORECAST_DEFAULTS, configValue } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
+const { convertWindSpeed, getWindDirIcon, getWindWarningColor } = await import('../src/wind.js');
 const { formatPressure, getPrecipitationAxisMax } = await import('../src/units.js');
 
 // A card with config and hass applied, without rendering it.
@@ -503,14 +504,13 @@ test('review: keyboard and assistive clicks run the configured action, pointer c
 });
 
 test('a compass name gets the same arrow as its bearing in degrees', () => {
-  const card = makeCard();
   const names = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
   names.forEach((name, i) => {
-    assert.equal(card.getWindDirIcon(name), card.getWindDirIcon(i * 22.5), name);
+    assert.equal(getWindDirIcon(name), getWindDirIcon(i * 22.5), name);
   });
   // The arrow shows where the wind blows to: a north wind points south.
-  assert.equal(card.getWindDirIcon('N'), 'arrow-down');
-  assert.equal(card.getWindDirIcon('WNW'), 'arrow-bottom-right');
+  assert.equal(getWindDirIcon('N'), 'arrow-down');
+  assert.equal(getWindDirIcon('WNW'), 'arrow-bottom-right');
 });
 
 test('the wind forecast names the direction under the arrow, unless turned off', () => {
@@ -758,13 +758,11 @@ function makeWeatherCard({ config = {}, attributes = {}, forecasts = [], hass = 
 }
 
 test('wind speed in ft/s is converted', () => {
-  const card = makeCard();
-  assert.equal(card.convertWindSpeed(100, 'km/h', 'ft/s'), 110);
-  assert.equal(card.convertWindSpeed(100, 'm/s', 'ft/s'), 30);
-  assert.equal(card.convertWindSpeed(100, 'ft/s', 'km/h'), 91);
-  assert.equal(card.convertWindSpeed(100, 'Bft', 'ft/s'), 11);
-  card.config.forecast.wind_warning = true;
-  assert.match(card.getWindWarningColor(100, 'ft/s'), /error-color/);
+  assert.equal(convertWindSpeed(100, 'km/h', 'ft/s'), 110);
+  assert.equal(convertWindSpeed(100, 'm/s', 'ft/s'), 30);
+  assert.equal(convertWindSpeed(100, 'ft/s', 'km/h'), 91);
+  assert.equal(convertWindSpeed(100, 'Bft', 'ft/s'), 11);
+  assert.match(getWindWarningColor(100, 'ft/s', true), /error-color/);
 });
 
 test('a forecast without wind values (null) shows no wind', () => {
