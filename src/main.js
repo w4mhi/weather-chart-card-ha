@@ -33,7 +33,6 @@ import {
   getWindWarningColor
 } from './wind.js';
 import {
-  convertPrecipitation,
   convertTemperature,
   convertVisibility,
   formatPressure,
@@ -48,6 +47,11 @@ import {
   supportsForecast,
   visibleSlots
 } from './forecast.js';
+import {
+  chartSeries,
+  shownPrecipitationType,
+  temperatureAxisRange
+} from './chart/data.js';
 import { cardStyles } from './styles.js';
 import { GestureDetector, hasAction } from './actions.js';
 import {LitElement, html, nothing} from 'lit';
@@ -1225,7 +1229,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
         TempAxis: {
           position: 'left',
           beginAtZero: false,
-          ...this.getTemperatureAxisRange(data),
+          ...temperatureAxisRange(data),
           grid: {
             display: false,
             drawTicks: false,
@@ -1339,106 +1343,24 @@ getVisibleForecast(forecastItems = this.forecastItems) {
   return visibleSlots(this.forecasts, { autoscroll, type, count: forecastItems });
 }
 
-/**
- * What the precipitation bars show. Some integrations (Environment Canada)
- * send a probability but never an amount, which would leave a rainfall chart
- * empty: show the probability instead, unless its line is already on. A single
- * amount, even 0, means the integration does report them.
- */
+/** What the precipitation bars show: 'rainfall' or 'probability'. */
 getPrecipitationType() {
-  const { precipitation_type: configured, show_probability_line: hasLine } = this.config.forecast;
-  const forecasts = this.forecasts || [];
-  if (configured === 'rainfall' && !hasLine
-    && !forecasts.some((item) => hasNumber(item.precipitation))
-    && forecasts.some((item) => hasNumber(item.precipitation_probability))) {
-    return 'probability';
-  }
-  return configured;
+  return shownPrecipitationType(this.forecasts || [], this.config.forecast);
 }
 
 computeForecastData({ config, forecastItems } = this) {
-  var forecast = this.getVisibleForecast(forecastItems);
-  var roundTemp = config.forecast.round_temp == true;
-  var dateTime = [];
-  var tempHigh = [];
-  var tempLow = [];
-  var precip = [];
-  var probability = [];
-
   const forecastType = config.forecast.type || 'daily';
-  const forecastSourceTempUnit = this.getForecastEntityAttributes(forecastType).temperature_unit
-    || (this.weather && this.weather.attributes.temperature_unit);
-
-  const precipitationType = this.getPrecipitationType();
   const sourcePrecipUnit = this.getSourcePrecipitationUnit();
-  const displayPrecipUnit = this.getDisplayPrecipitationUnit(sourcePrecipUnit);
-
-  for (var i = 0; i < forecast.length; i++) {
-    var d = forecast[i];
-    dateTime.push(d.datetime);
-    
-    let highTemp = d.temperature;
-    let lowTemp = d.templow;
-    
-    // Convert temperatures if needed
-    if (this.unitTemperature && this.unitTemperature !== forecastSourceTempUnit) {
-      if (highTemp != null) {
-        highTemp = convertTemperature(highTemp, forecastSourceTempUnit, this.unitTemperature);
-      }
-      if (lowTemp != null) {
-        lowTemp = convertTemperature(lowTemp, forecastSourceTempUnit, this.unitTemperature);
-      }
-    }
-    
-    // ALWAYS round temperatures for chart display (whether roundTemp is on or not)
-    if (highTemp != null) {
-      highTemp = roundTemp ? Math.round(highTemp) : Math.round(highTemp * 10) / 10;
-    }
-    if (lowTemp != null) {
-      lowTemp = roundTemp ? Math.round(lowTemp) : Math.round(lowTemp * 10) / 10;
-    }
-    
-    // A gap keeps later values under their own day when one item has none.
-    tempHigh.push(Number.isFinite(highTemp) ? highTemp : null);
-    tempLow.push(Number.isFinite(lowTemp) ? lowTemp : null);
-    probability.push(Number.isFinite(Number(d.precipitation_probability)) && d.precipitation_probability !== null
-      ? Number(d.precipitation_probability)
-      : null);
-
-    if (precipitationType === 'probability') {
-      precip.push(d.precipitation_probability);
-    } else {
-      // Bars are drawn in the display unit, the same unit as the labels and
-      // the axis ceiling.
-      const numericPrecipitation = Number(convertPrecipitation(d.precipitation, sourcePrecipUnit, displayPrecipUnit));
-      if (d.precipitation !== null && d.precipitation !== undefined && Number.isFinite(numericPrecipitation)) {
-        precip.push(Math.round(numericPrecipitation * 100) / 100);
-      } else {
-        precip.push(d.precipitation);
-      }
-    }
-  }
-
-  return {
-    forecast,
-    dateTime,
-    tempHigh,
-    tempLow,
-    precip,
-    probability,
-  }
-}
-
-/**
- * Range of the temperature axis, with room for the labels above the highest
- * and below the lowest point. Gaps (null) are left out.
- */
-getTemperatureAxisRange({ tempHigh, tempLow }) {
-  const temperatures = [...tempHigh, ...tempLow].filter(Number.isFinite);
-  if (!temperatures.length) {
-    return {};
-  }
-  return { suggestedMin: Math.min(...temperatures) - 5, suggestedMax: Math.max(...temperatures) + 3 };
+  return chartSeries(this.getVisibleForecast(forecastItems), {
+    precipitationType: this.getPrecipitationType(),
+    roundTemp: config.forecast.round_temp == true,
+    temperatureUnits: {
+      from: this.getForecastEntityAttributes(forecastType).temperature_unit
+        || (this.weather && this.weather.attributes.temperature_unit),
+      to: this.unitTemperature,
+    },
+    precipitationUnits: { from: sourcePrecipUnit, to: this.getDisplayPrecipitationUnit(sourcePrecipUnit) },
+  });
 }
 
 updateChart({ forecasts, forecastChart } = this) {
@@ -1463,7 +1385,7 @@ updateChart({ forecasts, forecastChart } = this) {
     if (forecastChart.data.datasets[3]) {
       forecastChart.data.datasets[3].data = data.probability;
     }
-    Object.assign(forecastChart.options.scales.TempAxis, this.getTemperatureAxisRange(data));
+    Object.assign(forecastChart.options.scales.TempAxis, temperatureAxisRange(data));
     this._tempColorRange = getTemperatureRangeC(data.tempHigh, this.unitTemperature || this._hass.config.unit_system.temperature, this.config.forecast);
     forecastChart.update();
   }
