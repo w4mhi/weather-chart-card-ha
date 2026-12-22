@@ -6,6 +6,7 @@ globalThis.window = globalThis;
 const { default: WeatherChartCard } = await import('../src/main.js');
 const { DEFAULTS, FORECAST_DEFAULTS, configValue } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
+const { getZonedDateIndices, languageAndScript } = await import('../src/dates.js');
 const { convertWindSpeed, getWindDirIcon, getWindWarningColor } = await import('../src/wind.js');
 const { formatPressure, getPrecipitationAxisMax } = await import('../src/units.js');
 
@@ -41,10 +42,9 @@ test('#2 weekday and month follow the card timezone, not the browser', () => {
   const card = makeCard({ locale: 'en' });
   // 23:30 UTC on Saturday 31 October is already Sunday 1 November in Tokyo.
   const instant = new Date('2026-10-31T23:30:00Z');
-  assert.deepEqual(card.getZonedDateIndices(instant, 'Asia/Tokyo'), { dayIndex: 0, monthIndex: 10 });
-  assert.deepEqual(card.getZonedDateIndices(instant, 'America/Los_Angeles'), { dayIndex: 6, monthIndex: 9 });
+  assert.deepEqual(getZonedDateIndices(instant, 'Asia/Tokyo'), { dayIndex: 0, monthIndex: 10 });
+  assert.deepEqual(getZonedDateIndices(instant, 'America/Los_Angeles'), { dayIndex: 6, monthIndex: 9 });
   assert.equal(card.getLocalizedDayNameFull(instant, 'Asia/Tokyo'), 'Sunday');
-  assert.equal(card.getLocalizedMonthName(instant, 'Asia/Tokyo'), 'November');
   assert.equal(card.getLocalizedMonthNameShort(instant, 'America/Los_Angeles'), 'OCT');
 });
 
@@ -441,10 +441,9 @@ test('the three icon folders hold the same icon names', async () => {
 });
 
 test('review: Traditional and Simplified Chinese are different languages', () => {
-  const card = makeCard();
-  assert.equal(card.languageAndScript('zh-TW'), card.languageAndScript('zh-Hant'));
-  assert.notEqual(card.languageAndScript('zh-Hant'), card.languageAndScript('zh-Hans'));
-  assert.equal(card.languageAndScript('ro-RO'), card.languageAndScript('ro'));
+  assert.equal(languageAndScript('zh-TW'), languageAndScript('zh-Hant'));
+  assert.notEqual(languageAndScript('zh-Hant'), languageAndScript('zh-Hans'));
+  assert.equal(languageAndScript('ro-RO'), languageAndScript('ro'));
   const localize = (key) => ({ 'component.weather.entity_component._.state.rainy': '下雨' })[key] || '';
   const traditional = makeCard({ locale: 'zh-Hant' }, { language: 'zh-Hans', localize });
   assert.equal(traditional.localizeCondition('rainy'), traditional.ll('rainy'));

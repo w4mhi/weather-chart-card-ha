@@ -8,6 +8,16 @@ import {
 import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS } from './defaults.js';
 import iconData from './icon-data.js';
 import {
+  dateKey,
+  fullDayName,
+  getLocalizedDayNumber,
+  getWallClockMinutes,
+  isValidTimezone,
+  languageAndScript,
+  shortDayName,
+  shortMonthName
+} from './dates.js';
+import {
   convertWindSpeed,
   getWindDirIcon,
   getWindWarningColor
@@ -48,24 +58,6 @@ const GRADIENT_COLORS = {
 const GRADIENT_LIMITS_C = [5, 15, 22, 26, 32];
 // Where each color sits on a continuous scale (climate preset and adaptive).
 const GRADIENT_STOPS = [0, 0.25, 0.5, 0.68, 0.84, 1];
-
-// Validity of each timezone name seen, so a typo is checked and reported once.
-const timezoneValidity = {};
-const isValidTimezone = (timezone) => {
-  if (!timezone) {
-    return false;
-  }
-  if (!(timezone in timezoneValidity)) {
-    try {
-      new Intl.DateTimeFormat('en', { timeZone: timezone });
-      timezoneValidity[timezone] = true;
-    } catch (e) {
-      timezoneValidity[timezone] = false;
-      console.warn(`weather-chart-card-ha: ignoring invalid timezone "${timezone}".`);
-    }
-  }
-  return timezoneValidity[timezone];
-};
 
 class WeatherChartCard extends LitElement {
 
@@ -616,25 +608,32 @@ localizeCondition(condition) {
       || localize(`state.default.${condition}`);
   };
   const sameLanguage = !this.config.locale
-    || this.languageAndScript(this.config.locale) === this.languageAndScript(this._hass && this._hass.language);
+    || languageAndScript(this.config.locale) === languageAndScript(this._hass && this._hass.language);
   return (sameLanguage && haTranslation())
     || this.ll(condition)
     || haTranslation()
     || condition;
 }
 
-/**
- * Language plus script of a locale ('zh-TW' and 'zh-Hant' both give
- * 'zh-Hant', 'ro-RO' gives 'ro-Latn'), so Traditional and Simplified Chinese,
- * or Latin and Cyrillic Serbian, do not count as the same language.
- */
-languageAndScript(code) {
-  try {
-    const { language, script } = new Intl.Locale(String(code)).maximize();
-    return `${language}-${script || ''}`;
-  } catch (e) {
-    return String(code || '').split('-')[0].toLowerCase();
-  }
+getDisplayLocale() {
+  return this.config.locale || this.language || 'en';
+}
+
+getLocalizedDayName(date, timezone) {
+  return shortDayName(date, timezone, this.getDisplayLocale(), this.getLocaleArray('days'));
+}
+
+getLocalizedDayNameFull(date, timezone) {
+  return fullDayName(date, timezone, this.getDisplayLocale(), this.getLocaleArray('days'));
+}
+
+getLocalizedMonthNameShort(date, timezone) {
+  return shortMonthName(date, timezone, this.getDisplayLocale(), this.getLocaleArray('months'));
+}
+
+/** Calendar date of a forecast item where the card's sun location is. */
+forecastDateKey(datetime) {
+  return dateKey(datetime, this.getSunTimezone());
 }
 
 getTimezone() {
@@ -709,24 +708,6 @@ getSunLocation() {
 }
 
 /**
- * Minutes-since-midnight of an instant, evaluated as wall-clock time in the
- * given IANA timezone. Comparing wall-clock minutes is immune to the UTC-day
- * that calculateSunriseSunset pins its results to, so it works correctly for
- * both eastern and western longitudes.
- */
-getWallClockMinutes(instant, timeZone) {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  }).formatToParts(instant);
-  const hour = Number(parts.find((p) => p.type === 'hour').value);
-  const minute = Number(parts.find((p) => p.type === 'minute').value);
-  return hour * 60 + minute;
-}
-
-/**
  * Determine whether a given instant is daytime at the card's sun location.
  * The forecast slot's calendar date is derived in the card's own timezone
  * (not the Home Assistant home timezone), then compared against that date's
@@ -758,9 +739,9 @@ isDaytimeAt(instant, options = {}) {
   );
   if (!sunrise || !sunset) return null; // polar day/night → let caller fall back
 
-  const nowMinutes = this.getWallClockMinutes(instant, timeZone);
-  const sunriseMinutes = this.getWallClockMinutes(sunrise, timeZone);
-  const sunsetMinutes = this.getWallClockMinutes(sunset, timeZone);
+  const nowMinutes = getWallClockMinutes(instant, timeZone);
+  const sunriseMinutes = getWallClockMinutes(sunrise, timeZone);
+  const sunsetMinutes = getWallClockMinutes(sunset, timeZone);
   return nowMinutes >= sunriseMinutes && nowMinutes < sunsetMinutes;
 }
 
@@ -796,9 +777,9 @@ isForecastSlotDaytime(forecastTime, location = {}) {
   // Past both transitions: compare the time of day with the sunrise and
   // sunset times, which change by only minutes from one day to the next.
   const timeZone = location.timeZone || this.getSunTimezone();
-  const minutes = this.getWallClockMinutes(forecastTime, timeZone);
-  const sunrise = this.getWallClockMinutes(rising, timeZone);
-  const sunset = this.getWallClockMinutes(setting, timeZone);
+  const minutes = getWallClockMinutes(forecastTime, timeZone);
+  const sunrise = getWallClockMinutes(rising, timeZone);
+  const sunset = getWallClockMinutes(setting, timeZone);
   return sunrise < sunset
     ? minutes >= sunrise && minutes < sunset
     : minutes >= sunrise || minutes < sunset;
@@ -823,181 +804,6 @@ getLocaleArray(key) {
   
   // Ultimate fallback: return null if nothing works
   return null;
-}
-
-formatLocalizedShortDateLabel(label, locale) {
-  const normalizedLabel = label.replace(/[.\s]+$/u, '');
-  if (!WeatherChartCard.LATIN_SCRIPT_REGEX.test(normalizedLabel)) return normalizedLabel;
-  try {
-    return normalizedLabel.toLocaleUpperCase(locale);
-  } catch (e) {
-    return normalizedLabel.toUpperCase();
-  }
-}
-
-/**
- * Weekday (0 = Sunday) and month (0 = January) of an instant in the given
- * timezone. `Date#getDay` and `Date#getMonth` use the browser's timezone, which
- * differs from the card's on a dual-location dashboard.
- */
-getZonedDateIndices(date, timezone) {
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      weekday: 'short',
-      month: 'numeric',
-      timeZone: timezone
-    }).formatToParts(date);
-    const weekday = parts.find((p) => p.type === 'weekday').value;
-    const month = Number(parts.find((p) => p.type === 'month').value);
-    const dayIndex = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(weekday);
-    if (dayIndex >= 0 && month >= 1 && month <= 12) {
-      return { dayIndex, monthIndex: month - 1 };
-    }
-  } catch (e) {
-    // Invalid timezone: fall through to the browser's own calendar.
-  }
-  return { dayIndex: date.getDay(), monthIndex: date.getMonth() };
-}
-
-getLocalizedDayName(date, timezone) {
-  const { dayIndex } = this.getZonedDateIndices(date, timezone);
-  
-  // Priority 1: Browser Intl localized short weekday name
-  try {
-    const selectedLocale = this.config.locale || this.language || 'en';
-    const dayFormatter = new Intl.DateTimeFormat(selectedLocale, {
-      weekday: document.dir === 'rtl' ? 'long' : 'short',
-      timeZone: timezone
-    });
-    const formatted = dayFormatter.format(date);
-    if (formatted && formatted.length > 0) {
-      return this.formatLocalizedShortDateLabel(formatted, selectedLocale);
-    }
-  } catch (e) {
-    // Intl failed, continue to translation-array fallback
-  }
-
-  // Priority 2: Try full day translation array from locale.js
-  const days = this.getLocaleArray('days');
-  if (days && days[dayIndex] && typeof days[dayIndex] === 'string' && days[dayIndex].length > 0) {
-    const dayName = document.dir === 'rtl' ? days[dayIndex] : days[dayIndex].substring(0, 3);
-    return this.formatLocalizedShortDateLabel(dayName, this.config.locale || this.language || 'en');
-  }
-  
-  // Priority 3: Hardcoded English fallback
-  const englishDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  return englishDays[dayIndex].substring(0, 3).toUpperCase();
-}
-
-/**
- * Get localized day name (full)
- */
-getLocalizedDayNameFull(date, timezone) {
-  const { dayIndex } = this.getZonedDateIndices(date, timezone);
-  
-  // Priority 1: Try translation array from locale.js
-  const days = this.getLocaleArray('days');
-  if (days && days[dayIndex] && typeof days[dayIndex] === 'string' && days[dayIndex].length > 0) {
-    return days[dayIndex];
-  }
-  
-  // Priority 2: Browser Intl fallback
-  try {
-    const selectedLocale = this.config.locale || this.language || 'en';
-    const dayFormatter = new Intl.DateTimeFormat(selectedLocale, {
-      weekday: 'long',
-      timeZone: timezone
-    });
-    const formatted = dayFormatter.format(date);
-    if (formatted && formatted.length > 0) {
-      return formatted;
-    }
-  } catch (e) {
-    // Intl failed, continue to ultimate fallback
-  }
-  
-  // Priority 3: Hardcoded English fallback
-  const englishDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  return englishDays[dayIndex];
-}
-
-/**
- * Get localized day number
- */
-getLocalizedDayNumber(date, locale, timezone) {
-  try {
-    return date.toLocaleString(locale, { day: 'numeric', timeZone: timezone });
-  } catch (error) {
-    return date.getDate().toString();
-  }
-}
-
-/**
- * Get localized month name (full)
- */
-getLocalizedMonthName(date, timezone) {
-  const { monthIndex } = this.getZonedDateIndices(date, timezone);
-  
-  // Priority 1: Try translation array from locale.js
-  const months = this.getLocaleArray('months');
-  if (months && months[monthIndex] && typeof months[monthIndex] === 'string' && months[monthIndex].length > 0) {
-    return months[monthIndex].charAt(0).toUpperCase() + months[monthIndex].slice(1);
-  }
-  
-  // Priority 2: Browser Intl fallback
-  try {
-    const selectedLocale = this.config.locale || this.language || 'en';
-    const monthFormatter = new Intl.DateTimeFormat(selectedLocale, {
-      month: 'long',
-      timeZone: timezone
-    });
-    const formatted = monthFormatter.format(date);
-    if (formatted && formatted.length > 0) {
-      return formatted.charAt(0).toUpperCase() + formatted.slice(1);
-    }
-  } catch (e) {
-    // Intl failed, continue to ultimate fallback
-  }
-  
-  // Priority 3: Hardcoded English fallback
-  const englishMonths = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-  return englishMonths[monthIndex].charAt(0).toUpperCase() + englishMonths[monthIndex].slice(1);
-}
-
-/**
- * Get localized month name (short - 3 letters uppercase)
- */
-getLocalizedMonthNameShort(date, timezone) {
-  const { monthIndex } = this.getZonedDateIndices(date, timezone);
-  
-  // Priority 1: Try translation array from locale.js
-  const months = this.getLocaleArray('months');
-  if (months && months[monthIndex] && typeof months[monthIndex] === 'string' && months[monthIndex].length > 0) {
-    const monthName = months[monthIndex].substring(0, 3);
-    // Only uppercase for Latin-script languages
-    return WeatherChartCard.LATIN_SCRIPT_REGEX.test(monthName) ? monthName.toUpperCase() : monthName;
-  }
-  
-  // Priority 2: Browser Intl fallback
-  try {
-    const selectedLocale = this.config.locale || this.language || 'en';
-    const monthFormatter = new Intl.DateTimeFormat(selectedLocale, {
-      month: 'long',
-      timeZone: timezone
-    });
-    const formatted = monthFormatter.format(date);
-    if (formatted && formatted.length > 0) {
-      const monthName = formatted.substring(0, 3);
-      // Only uppercase for Latin-script languages
-      return WeatherChartCard.LATIN_SCRIPT_REGEX.test(monthName) ? monthName.toUpperCase() : monthName;
-    }
-  } catch (e) {
-    // Intl failed, continue to ultimate fallback
-  }
-  
-  // Priority 3: Hardcoded English fallback
-  const englishMonths = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-  return englishMonths[monthIndex].substring(0, 3).toUpperCase();
 }
 
   getCardSize() {
@@ -1730,7 +1536,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
 
                   if (tzHours === 0 && tzMinutes === 0 && config.forecast.type === 'hourly') {
                       var monthShort = self.getLocalizedMonthNameShort(dateObj, timezone);
-                      var date = monthShort + ' ' + self.getLocalizedDayNumber(dateObj, locale, timezone);
+                      var date = monthShort + ' ' + getLocalizedDayNumber(dateObj, locale, timezone);
                       time = time.replace('a.m.', 'AM').replace('p.m.', 'PM');
                       return [date, time];
                   }
@@ -1740,7 +1546,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
                       
                       // Add date number if show_date_labels is enabled
                       if (config.forecast.show_date_labels) {
-                          var dayNumber = self.getLocalizedDayNumber(dateObj, locale, timezone);
+                          var dayNumber = getLocalizedDayNumber(dateObj, locale, timezone);
                           return [weekday, dayNumber];  // Return as array for multi-line display
                       }
                       
@@ -1820,7 +1626,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
               var dateObj = new Date(datetime);
               
               var monthShort = self.getLocalizedMonthNameShort(dateObj, timezone);
-              var dayNumber = self.getLocalizedDayNumber(dateObj, config.locale, timezone);
+              var dayNumber = getLocalizedDayNumber(dateObj, config.locale, timezone);
               var weekdayShort = self.getLocalizedDayName(dateObj, timezone);
               
               var timeFormatter = new Intl.DateTimeFormat(config.locale || 'en-US', {
@@ -2811,27 +2617,6 @@ getExtraRows() {
 }
 
 /**
- * Calendar date (YYYY-MM-DD) of a forecast item in the card's time zone, so it
- * can be matched against per-day values that a sensor provides.
- */
-forecastDateKey(datetime) {
-  const date = new Date(datetime);
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-  try {
-    // Build the key from parts: the formatted string of a locale is not a stable format.
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: this.getSunTimezone(), year: 'numeric', month: '2-digit', day: '2-digit'
-    }).formatToParts(date);
-    const part = (type) => (parts.find((p) => p.type === type) || {}).value;
-    return `${part('year')}-${part('month')}-${part('day')}`;
-  } catch (e) {
-    return date.toISOString().slice(0, 10);
-  }
-}
-
-/**
  * Extra rows of per-day values under the forecast (e.g. sunshine hours or a PV
  * yield forecast), read from a list attribute of any entity:
  *   forecast:
@@ -3055,9 +2840,6 @@ renderLastUpdated() {
     return '\u2066' + text + '\u2069';
   }
 }
-
-// Regex to detect Latin script characters for uppercase formatting (ES2019 compatible)
-WeatherChartCard.LATIN_SCRIPT_REGEX = /^\p{Script=Latin}+$/u;
 
 // Second steps offered for auto-rotate, on top of whole minutes.
 WeatherChartCard.AUTO_ROTATE_SECONDS = [0, 5, 10, 15, 30];
