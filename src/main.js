@@ -1,11 +1,5 @@
 import locale from './locale.js';
-import {
-  weatherIcons,
-  weatherIconsDay,
-  weatherIconsNight
-} from './const.js';
 import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS } from './defaults.js';
-import iconData from './icon-data.js';
 import {
   getTemperatureRangeC,
   hasLightBackground,
@@ -26,16 +20,7 @@ import {
   shortMonthName
 } from './dates.js';
 import {
-  convertWindSpeed,
-  getWindDirIcon,
-  getWindWarningColor
-} from './wind.js';
-import {
-  convertTemperature,
-  convertVisibility,
-  formatPressure,
   getPrecipitationAxisMax,
-  hasNumber,
   normalizePrecipitationUnit
 } from './units.js';
 import {
@@ -53,6 +38,13 @@ import {
 import { chartDatasets } from './chart/datasets.js';
 import { chartOptions } from './chart/options.js';
 import { highlightToday, nightShading } from './chart/overlays.js';
+import { renderAttributes } from './sections/attributes.js';
+import { renderClock, updateClock } from './sections/clock.js';
+import { renderExtraRows } from './sections/extra-rows.js';
+import { renderMain } from './sections/header.js';
+import { renderForecastConditionIcons } from './sections/icons.js';
+import { renderLastUpdated } from './sections/last-changed.js';
+import { renderWind } from './sections/wind.js';
 import { cardStyles } from './styles.js';
 import { GestureDetector, hasAction } from './actions.js';
 import {LitElement, html, nothing} from 'lit';
@@ -60,9 +52,6 @@ import './weather-chart-card-editor.js';
 import {Chart, registerables} from 'chart.js';
 import ChartDataLabels from 'chartjs-plugin-datalabels';
 Chart.register(...registerables, ChartDataLabels);
-
-// Data URIs of the bundled icons, built on first use and shared by every card.
-const bundledIconUris = {};
 
 // Injected by the rollup build from package.json; 'dev' when run unbundled (tests).
 const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ : 'dev';
@@ -441,6 +430,10 @@ handleForecastTypeToggle() {
     }
   }
 
+  updateClock() {
+    updateClock(this);
+  }
+
   delayedAttachResizeObserver() {
     setTimeout(() => {
       this.attachResizeObserver();
@@ -640,86 +633,6 @@ getLocaleArray(key) {
   getUnit(unit) {
     return this._hass.config.unit_system[unit] || '';
   }
-
-  /**
-   * Icon for a condition: an image URL (custom `icons` path, or the animated
-   * icon bundled with the card) or an MDI icon name. Custom icons win over
-   * the bundled ones; a condition with no image falls back to MDI.
-   */
-  getWeatherIcon(condition, sun) {
-    const iconName = (sun === 'below_horizon' ? weatherIconsNight : weatherIconsDay)[condition];
-    if (iconName && this.config.icons) {
-      return `${this.config.icons}${iconName}.svg`;
-    }
-    if (iconName && this.config.animated_icons === true) {
-      const bundled = this.getBundledIcon(iconName);
-      if (bundled) {
-        return bundled;
-      }
-    }
-    return weatherIcons[condition] || 'mdi:weather-cloudy-alert';
-  }
-
-  /**
-   * Data URI of an animated icon shipped inside the bundle, in the configured
-   * `icon_style`. Bundling them means no CDN, no extra files to install and no
-   * icons from a different release.
-   */
-  getBundledIcon(iconName) {
-    const style = iconData[this.config.icon_style] ? this.config.icon_style : 'style1';
-    const key = `${style}/${iconName}`;
-    if (!(key in bundledIconUris)) {
-      const svg = iconData[style][iconName];
-      bundledIconUris[key] = svg ? `data:image/svg+xml,${encodeURIComponent(svg)}` : null;
-    }
-    return bundledIconUris[key];
-  }
-
-  renderWeatherIcon(condition, sunState) {
-    const icon = this.getWeatherIcon(condition, sunState);
-    if (/^(mdi|hass):/.test(icon)) {
-      return html`<ha-icon icon="${icon}"></ha-icon>`;
-    }
-    return html`<img src="${icon}"
-                     @error="${(e) => this.handleIconError(e, condition, sunState)}"
-                     alt="">`;
-  }
-
-  /**
-   * A custom icon failed to load: show the bundled animated icon instead, and
-   * if that is missing too, the MDI icon.
-   */
-  handleIconError(event, condition, sun) {
-    const img = event.target;
-    const iconName = (sun === 'below_horizon' ? weatherIconsNight : weatherIconsDay)[condition];
-    const bundled = iconName ? this.getBundledIcon(iconName) : null;
-    if (bundled && !img.dataset.fallbackAttempted) {
-      img.dataset.fallbackAttempted = 'bundled';
-      img.src = bundled;
-      return;
-    }
-    const haIcon = document.createElement('ha-icon');
-    haIcon.setAttribute('icon', weatherIcons[condition] || 'mdi:weather-cloudy-alert');
-    haIcon.style.cssText = img.style.cssText;
-    img.parentNode.replaceChild(haIcon, img);
-  }
-
-// Compact direction name for the narrow forecast columns: N-NW becomes NNW.
-getWindDirLabel(deg) {
-  if (deg === undefined || deg === null || deg === '') {
-    return null;
-  }
-  const name = this.getWindDir(typeof deg === 'string' ? deg : Number(deg));
-  return typeof name === 'string' ? name.replace(/-/g, '') : null;
-}
-
-getWindDir(deg) {
-  if (typeof deg === 'number') {
-    return this.ll('cardinalDirections')[parseInt((deg + 11.25) / 22.5)];
-  } else {
-    return deg;
-  }
-}
 
 getSourcePrecipitationUnit() {
   const forecastType = this.config && this.config.forecast ? (this.config.forecast.type || 'daily') : 'daily';
@@ -1001,7 +914,7 @@ updateChart({ forecasts, forecastChart } = this) {
 
       <ha-card header="${config.title}">
         <div class="card">
-          ${this.renderClock()}
+          ${renderClock(this)}
           ${forecastOnly ? '' : html`
             <div class="current ${actionable ? 'actionable' : ''}"
               role=${actionable ? 'button' : nothing}
@@ -1014,8 +927,8 @@ updateChart({ forecasts, forecastChart } = this) {
               @contextmenu=${this._onActionContextMenu}
               @keydown=${this._onActionKeyDown}
               @click=${this._onActionClick}>
-              ${this.renderMain()}
-              ${this.renderAttributes()}
+              ${renderMain(this)}
+              ${renderAttributes(this)}
             </div>
           `}
           ${showForecast ? html`
@@ -1034,573 +947,14 @@ updateChart({ forecasts, forecastChart } = this) {
               <canvas id="forecastChart"></canvas>
             </div>
           ` : ''}
-          ${this.renderForecastConditionIcons()}
-          ${this.renderWind()}
-          ${this.renderExtraRows()}
-          ${this.renderLastUpdated()}
+          ${renderForecastConditionIcons(this)}
+          ${renderWind(this)}
+          ${renderExtraRows(this)}
+          ${renderLastUpdated(this)}
         </div>
       </ha-card>
     `;
   }
-
-renderMain({ config, sun, weather, temperature, feels_like, description } = this) {
-  if (config.show_main === false)
-    return html``;
-
-  const showFeelsLike = config.show_feels_like;
-  const showDescription = config.show_description;
-  const showCurrentCondition = config.show_current_condition !== false;
-  const showTemperature = config.show_temperature !== false;
-
-  let roundedTemperature = parseFloat(temperature);
-  
-  // Temperature conversion
-  if (this.unitTemperature && this.unitTemperature !== this.weather.attributes.temperature_unit) {
-    roundedTemperature = convertTemperature(
-      roundedTemperature, 
-      this.weather.attributes.temperature_unit, 
-      this.unitTemperature
-    );
-  }
-  
-  roundedTemperature = this.roundTemperature(roundedTemperature);
-
-  let roundedFeelsLike = parseFloat(feels_like);
-  
-  // Feels like conversion
-  if (this.unitTemperature && this.unitTemperature !== this.weather.attributes.temperature_unit) {
-    roundedFeelsLike = convertTemperature(
-      roundedFeelsLike, 
-      this.weather.attributes.temperature_unit, 
-      this.unitTemperature
-    );
-  }
-  
-  roundedFeelsLike = this.roundTemperature(roundedFeelsLike);
-
-  // Day/night for the current-conditions icon and condition text. When the card
-  // explicitly targets a sun location (multi-location dashboards), compute it
-  // there instead of using the single home `sun.sun` entity, which only reflects
-  // the HA server location.
-  // Without a usable `sun.sun` state, compute it for the home location too.
-  const sunStateKnown = sun && (sun.state === 'above_horizon' || sun.state === 'below_horizon');
-  let currentSunState = sunStateKnown ? sun.state
-    : this.isDaytimeAt(new Date()) === false ? 'below_horizon' : 'above_horizon';
-  let currentCondition = weather.state;
-  if (config.sun_latitude != null && config.sun_longitude != null) {
-    const isDay = this.isDaytimeAt(new Date(), {
-      lat: config.sun_latitude,
-      lon: config.sun_longitude
-    });
-    if (isDay != null) {
-      currentSunState = isDay ? 'above_horizon' : 'below_horizon';
-      // The weather entity's day/night follows its own integration location, so
-      // it can report `clear-night` while it is daytime at the card's location
-      // (or `sunny` while it is night). `sunny`⇄`clear-night` is the only HA
-      // condition with a night-specific state, so normalise it to match.
-      if (isDay && currentCondition === 'clear-night') {
-        currentCondition = 'sunny';
-      } else if (!isDay && currentCondition === 'sunny') {
-        currentCondition = 'clear-night';
-      }
-    }
-  }
-
-  return html`
-    <div class="main">
-      <!-- Left: Temperature and condition info -->
-      <div class="temp-info">
-        <div class="current-temp">
-          ${showTemperature ? html`${Number.isFinite(roundedTemperature) ? roundedTemperature : '--'}<span>${this.unitTemperature || this.getUnit('temperature')}</span>` : ''}
-        </div>
-        ${showCurrentCondition ? html`
-          <div class="current-condition">
-            ${this.localizeCondition(currentCondition)}
-          </div>
-        ` : ''}
-        ${showFeelsLike && Number.isFinite(roundedFeelsLike) ? html`
-          <div class="feels-like">
-            ${this.ll('feelsLike')}
-            ${roundedFeelsLike}${this.unitTemperature || this.getUnit('temperature')}
-          </div>
-        ` : ''}
-        ${showDescription ? html`
-          <div class="description">
-            ${description}
-          </div>
-        ` : ''}
-      </div>
-      
-      <!-- Center: Large weather icon -->
-      <div class="weather-icon">
-        ${this.renderWeatherIcon(currentCondition, currentSunState)}
-      </div>
-      
-    </div>
-  `;
-}
-
-/**
- * Round a current temperature for display: to whole degrees when
- * `forecast.round_temp` is on (like the chart), otherwise to one decimal.
- */
-roundTemperature(value) {
-  if (isNaN(value)) {
-    return value;
-  }
-  return this.config.forecast.round_temp == true
-    ? Math.round(value)
-    : Math.round(value * 10) / 10;
-}
-
-updateClock() {
-  const timezone = this.getTimezone();
-  const use12HourFormat = this.config.use_12hour_format;
-  const showSeconds = this.config.show_time_seconds === true;
-  const showHourLeadingZero = this.config.show_hour_leading_zero !== false;
-  const showDay = this.config.show_day;
-  const showDate = this.config.show_date;
-  const currentDate = new Date();
-  
-  // Build the full time string using Intl.DateTimeFormat, then fix the hour for leading zero control
-  const locale = this.config.locale || 'en-US';
-  const timeFormatter = new Intl.DateTimeFormat(locale, {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: showSeconds ? '2-digit' : undefined,
-    hour12: use12HourFormat,
-    timeZone: timezone
-  });
-  const parts = timeFormatter.formatToParts(currentDate);
-
-  // Rebuild the time string, adjusting the hour part for leading zero preference
-  var currentTime = '';
-  for (var i = 0; i < parts.length; i++) {
-    var part = parts[i];
-    if (part.type === 'hour') {
-      var h = part.value;
-      if (showHourLeadingZero && h.length === 1) {
-        h = '0' + h;
-      } else if (!showHourLeadingZero && h.length === 2 && h[0] === '0') {
-        h = h.slice(1);
-      }
-      currentTime += h;
-    } else {
-      currentTime += part.value;
-    }
-  }
-
-  const currentDayOfWeek = this.getLocalizedDayNameFull(currentDate, timezone);
-  const selectedLocale = this.config.locale || this.language || 'en';
-  const currentDateFormatted = new Intl.DateTimeFormat(selectedLocale, {
-    day: 'numeric', month: 'long', timeZone: timezone
-  }).format(currentDate);
-
-  const cardDiv = this.shadowRoot.querySelector('.card');
-  if (cardDiv) {
-    const clockElement = cardDiv.querySelector('#digital-clock');
-    if (clockElement) {
-      clockElement.textContent = currentTime;
-    }
-    if (showDay) {
-      const dayElement = cardDiv.querySelector('.date-text.day');
-      if (dayElement) {
-        dayElement.textContent = currentDayOfWeek;
-      }
-    }
-    if (showDate) {
-      const dateElement = cardDiv.querySelector('.date-text.date');
-      if (dateElement) {
-        dateElement.textContent = currentDateFormatted;
-      }
-    }
-  }
-}
-
-renderClock({ config } = this) {
-  // `show_main: false` is the card's forecast-only mode. The clock, day and date
-  // belong to the main section and go with it; the daily/hourly button stays,
-  // since it drives the forecast that is still on screen.
-  const showMain = config.show_main !== false;
-  const showTime = showMain && config.show_time;
-  const showDay = config.show_day;
-  const showDate = config.show_date;
-  const showForecastToggle = config.show_forecast_toggle && config.show_forecast !== false;
-
-  // Clock update logic
-  if (showTime) {
-    if (!this.clockInterval) {
-      this.clockInterval = setInterval(() => this.updateClock(), 1000);
-      // Initial update
-      setTimeout(() => this.updateClock(), 0);
-    }
-  } else if (this.clockInterval) {
-    clearInterval(this.clockInterval);
-    this.clockInterval = null;
-  }
-
-  // Nothing to render in this container if neither the clock nor the toggle is enabled
-  if (!showTime && !showForecastToggle) {
-    return html``;
-  }
-
-  return html`
-    <div class="current-time">
-      ${showTime ? html`
-        <div id="digital-clock"></div>
-        ${showDay ? html`<div class="date-text day"></div>` : ''}
-        ${showDay && showDate ? html` ` : ''}
-        ${showDate ? html`<div class="date-text date"></div>` : ''}
-      ` : ''}
-      ${showForecastToggle ? html`
-        <button class="forecast-toggle"
-          @click="${this.handleForecastToggleClick.bind(this)}"
-          title="${this._canAutoRotate ? this.ll('auto') : ''}">
-          ${this.config.forecast.type === 'daily' ? this.ll('hourly') : this.ll('daily')}
-          ${this._canAutoRotate ? html`<ha-icon class="auto-rotate-icon" icon="mdi:autorenew" aria-label="${this.ll('auto')}"></ha-icon>` : ''}
-        </button>
-      ` : ''}
-    </div>
-  `;
-}
-
-renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, language, uv_index, dew_point, wind_gust_speed, visibility } = this) {
-  // The attributes row describes current conditions, so it is part of the main
-  // section and is hidden in forecast-only mode (`show_main: false`).
-  if (config.show_main === false || config.show_attributes == false)
-    return html``;
-
-  // A null value is a missing one: treat it as undefined, which hides its line.
-  [humidity, pressure, windSpeed, windDirection, uv_index, dew_point, wind_gust_speed, visibility] =
-    [humidity, pressure, windSpeed, windDirection, uv_index, dew_point, wind_gust_speed, visibility]
-      .map((value) => (value === null ? undefined : value));
-
-  let dWindSpeed = convertWindSpeed(windSpeed, this.unitSpeed, this.weather.attributes.wind_speed_unit);
-  const dewPointNumber = Number(dew_point);
-  let dDewPoint = dew_point;
-  const dewPointDisplayUnit = this.unitTemperature || this.weather.attributes.temperature_unit;
-  if (Number.isFinite(dewPointNumber)) {
-    dDewPoint = dewPointNumber;
-    if (this.unitTemperature && this.unitTemperature !== this.weather.attributes.temperature_unit) {
-      dDewPoint = convertTemperature(
-        dDewPoint,
-        this.weather.attributes.temperature_unit,
-        this.unitTemperature
-      );
-    }
-    dDewPoint = Math.round(dDewPoint);
-  }
-  const dWindGustSpeed = convertWindSpeed(wind_gust_speed, this.unitSpeed, this.weather.attributes.wind_speed_unit);
-
-  const { value: dPressure, unit: pressureUnit } = formatPressure(pressure, this.weather.attributes.pressure_unit, this.unitPressure);
-
-  const showHumidity = config.show_humidity !== false;
-  const showPressure = config.show_pressure !== false;
-  const showWindDirection = config.show_wind_direction !== false;
-  const showWindSpeed = config.show_wind_speed !== false;
-  const showSun = config.show_sun !== false;
-  // A custom location or the home coordinates can give sun times without sun.sun.
-  const showSunTimes = showSun && this.getSunTimes(sun) !== null;
-  const showUv = config.show_uv !== false;
-  const showDewpoint = config.show_dew_point == true;
-  const showWindgustspeed = config.show_wind_gust_speed == true;
-  const showVisibility = config.show_visibility == true;
-  const visibilityDisplayUnit = this.unitVisibility || this.visibilitySourceUnit || (this.weather && this.weather.attributes.visibility_unit);
-  let dVisibility = visibility;
-  if (showVisibility && visibility !== undefined) {
-    dVisibility = convertVisibility(visibility, this.visibilitySourceUnit, visibilityDisplayUnit);
-  }
-
-return html`
-    <div class="attributes">
-      ${((showHumidity && humidity !== undefined) || (showPressure && dPressure !== undefined) || (showDewpoint && dew_point !== undefined) || (showVisibility && dVisibility !== undefined)) ? html`
-        <div>
-          ${showHumidity && humidity !== undefined ? html`
-            <ha-icon icon="hass:water-percent"></ha-icon> <span class="water-percent">${humidity} %</span><br>
-          ` : ''}
-          ${showPressure && dPressure !== undefined ? html`
-            <ha-icon icon="hass:gauge"></ha-icon> <span class="pressure">${dPressure} ${this.ll('units')[pressureUnit] || pressureUnit}</span> <br>
-          ` : ''}
-          ${showDewpoint && dew_point !== undefined ? html`
-            <ha-icon icon="hass:thermometer-water"></ha-icon> <span class="dew-point">${dDewPoint} ${dewPointDisplayUnit}</span> <br>
-          ` : ''}
-          ${showVisibility && dVisibility !== undefined ? html`
-            <ha-icon icon="hass:eye"></ha-icon> <span class="visibility">${dVisibility} ${visibilityDisplayUnit}</span>
-          ` : ''}
-        </div>
-      ` : ''}
-      ${((showSunTimes) || (showUv && uv_index !== undefined)) ? html`
-        <div>
-          ${showUv && uv_index !== undefined ? html`
-            <div>
-              <ha-icon icon="hass:white-balance-sunny"></ha-icon> <span class="uv-index">UV: ${Math.round(uv_index * 10) / 10}</span>
-            </div>
-          ` : ''}
-          ${showSunTimes ? html`
-            <div>
-              ${this.renderSun({ sun })}
-            </div>
-          ` : ''}
-        </div>
-      ` : ''}
-      ${((showWindDirection && windDirection !== undefined) || (showWindSpeed && dWindSpeed !== undefined)) ? html`
-        <div>
-          ${showWindDirection && windDirection !== undefined && windDirection !== null ? html`
-            ${getWindDirIcon(windDirection) ? html`<ha-icon icon="hass:${getWindDirIcon(windDirection)}"></ha-icon> ` : ''}<span class="wind-direction">${this.getWindDir(windDirection)}</span> <br>
-          ` : ''}
-          ${showWindSpeed && dWindSpeed !== undefined ? html`
-            <ha-icon icon="hass:weather-windy"></ha-icon>
-            <span class="wind-speed-attribute">${dWindSpeed} ${this.ll('units')[this.unitSpeed] || this.unitSpeed}</span> <br>
-          ` : ''}
-          ${showWindgustspeed && wind_gust_speed !== undefined ? html`
-            <ha-icon icon="hass:weather-windy-variant"></ha-icon>
-            <span class="wind-gust-speed">${dWindGustSpeed} ${this.ll('units')[this.unitSpeed] || this.unitSpeed}</span>
-          ` : ''}
-        </div>
-      ` : ''}
-    </div>
-`;
-}
-
-renderSun({ sun } = this) {
-  const times = this.getSunTimes(sun);
-  if (!times) {
-    return html``;
-  }
-
-  const use12HourFormat = this.config.use_12hour_format;
-  const timezone = this.getSunTimezone();
-  const locale = this.config.locale || undefined;
-
-  const timeOptions = {
-    hour12: use12HourFormat,
-    hour: 'numeric',
-    minute: 'numeric',
-    timeZone: timezone
-  };
-
-  const { sunrise: sunriseDate, sunset: sunsetDate } = times;
-
-  return html`
-    <ha-icon icon="mdi:weather-sunset-up"></ha-icon>
-      ${sunriseDate ? sunriseDate.toLocaleTimeString(locale, timeOptions) : '--'}<br>
-    <ha-icon icon="mdi:weather-sunset-down"></ha-icon>
-      ${sunsetDate ? sunsetDate.toLocaleTimeString(locale, timeOptions) : '--'}
-  `;
-}
-
-renderForecastConditionIcons({ config, forecastItems } = this) {
-  if (config.show_forecast === false || config.forecast.condition_icons === false) {
-    return html``;
-  }
-
-  const forecast = this.getVisibleForecast(forecastItems);
-
-  return html`
-    <div class="conditions" @click="${(e) => this.showMoreInfo(config.entity)}">
-      ${(() => {
-        const location = { ...this.getSunLocation(), timeZone: this.getSunTimezone() };
-        return forecast.map((item) => {
-        const isDayTime = config.forecast.type === 'daily'
-          || this.isForecastSlotDaytime(new Date(item.datetime), location);
-
-        const sunState = isDayTime ? 'above_horizon' : 'below_horizon';
-
-        return html`
-          <div class="forecast-item">
-            ${this.renderWeatherIcon(item.condition, sunState)}
-          </div>
-        `;
-      });
-      })()}
-    </div>
-  `;
-}
-
-renderWind({ config, weather, windSpeed, windDirection, forecastItems } = this) {
-  const showWindForecast = config.show_forecast !== false && config.forecast.show_wind_forecast !== false;
-
-  if (!showWindForecast) {
-    return html``;
-  }
-
-  const forecast = this.getVisibleForecast(forecastItems);
-
-  const hasWindData = (item) => hasNumber(item.wind_speed)
-    || (item.wind_bearing !== undefined && item.wind_bearing !== null);
-
-  // Not every forecast provider reports wind. Rendering the row regardless left
-  // a strip of bare unit labels under the chart, so drop it entirely when no
-  // forecast item carries wind.
-  if (!forecast.some(hasWindData)) {
-    return html``;
-  }
-
-  const showDirection = config.forecast.show_wind_direction !== false;
-  const forecastType = config.forecast.type || 'daily';
-  const forecastWindUnit = this.getForecastEntityAttributes(forecastType).wind_speed_unit
-    || (this.weather && this.weather.attributes.wind_speed_unit);
-
-  return html`
-    <div class="wind-details ${showDirection ? 'with-direction' : ''}">
-      ${forecast.map((item) => {
-        const hasSpeed = hasNumber(item.wind_speed);
-        const bearingIcon = item.wind_bearing !== undefined && item.wind_bearing !== null
-          ? getWindDirIcon(item.wind_bearing)
-          : null;
-
-        // An individual gap still needs its column, or the row stops lining up
-        // with the chart and the condition icons above it.
-        if (!hasSpeed && !bearingIcon) {
-          return html`<div class="wind-detail"></div>`;
-        }
-
-        const dWindSpeed = convertWindSpeed(item.wind_speed, this.unitSpeed, forecastWindUnit);
-        const warningColor = hasSpeed ? getWindWarningColor(item.wind_speed, forecastWindUnit, config.forecast.wind_warning) : null;
-        // The arrow shows where the wind blows to; the name says where it comes
-        // from, as forecasts word it. Together they cannot be misread.
-        const directionLabel = showDirection && bearingIcon ? this.getWindDirLabel(item.wind_bearing) : null;
-
-        return html`
-          <div class="wind-detail" style="${warningColor ? `color: ${warningColor}; font-weight: 500;` : ''}">
-            <div class="wind-main">
-              ${bearingIcon ? html`<ha-icon class="wind-icon" icon="hass:${bearingIcon}"></ha-icon>` : ''}
-              ${hasSpeed ? html`
-                <span class="wind-speed">${dWindSpeed}</span>
-                <span class="wind-unit">${this.ll('units')[this.unitSpeed] || this.unitSpeed}</span>
-              ` : ''}
-            </div>
-            ${directionLabel ? html`<div class="wind-dir-label">${directionLabel}</div>` : ''}
-          </div>
-        `;
-      })}
-    </div>
-  `;
-}
-
-getExtraRows() {
-  const rows = this.config && this.config.forecast && this.config.forecast.extra_rows;
-  return Array.isArray(rows) ? rows.filter((row) => row && row.entity) : [];
-}
-
-/**
- * Extra rows of per-day values under the forecast (e.g. sunshine hours or a PV
- * yield forecast), read from a list attribute of any entity:
- *   forecast:
- *     extra_rows:
- *       - entity: sensor.sunshine
- *         attribute: days        # list of objects
- *         date_key: date         # YYYY-MM-DD (default "date")
- *         value_key: hours       # (default "value")
- *         unit: h
- *         icon: mdi:weather-sunny
- *         icon_color: '#f6b100'  # optional
- *         decimals: 0
- * Only daily forecasts; values are matched by calendar date, missing days stay empty.
- */
-renderExtraRows({ config, forecastItems } = this) {
-  const rows = this.getExtraRows();
-  if (!rows.length || config.show_forecast === false || (config.forecast.type || 'daily') !== 'daily' || !this._hass) {
-    return html``;
-  }
-
-  const forecast = this.getVisibleForecast(forecastItems);
-  if (!forecast.length) {
-    return html``;
-  }
-  const dateKeys = forecast.map((item) => this.forecastDateKey(item.datetime));
-
-  return rows.map((row) => {
-    const stateObj = this._hass.states[row.entity];
-    const list = stateObj && stateObj.attributes ? stateObj.attributes[row.attribute || 'forecast'] : null;
-    if (!Array.isArray(list)) {
-      return html``;
-    }
-    const dateKey = row.date_key || 'date';
-    const valueKey = row.value_key || 'value';
-    const byDate = {};
-    list.forEach((entry) => {
-      if (entry && entry[dateKey] != null) {
-        byDate[String(entry[dateKey]).slice(0, 10)] = entry[valueKey];
-      }
-    });
-    if (!dateKeys.some((key) => key in byDate)) {
-      return html``;
-    }
-    // toFixed() throws outside 0..100; ignore invalid values instead of breaking the card.
-    const d = Number(row.decimals);
-    const decimals = row.decimals != null && row.decimals !== '' && Number.isInteger(d) && d >= 0 && d <= 100 ? d : null;
-
-    return html`
-      <div class="extra-row" @click="${() => this.showMoreInfo(row.entity)}">
-        ${dateKeys.map((key) => {
-          const value = Number(byDate[key]);
-          if (byDate[key] === null || byDate[key] === undefined || byDate[key] === '' || !Number.isFinite(value)) {
-            return html`<div class="extra-detail"></div>`;
-          }
-          return html`
-            <div class="extra-detail">
-              ${row.icon ? html`<ha-icon icon="${row.icon}" style="${row.icon_color ? `color: ${row.icon_color}` : ''}"></ha-icon>` : ''}
-              <span class="extra-value">${decimals !== null ? value.toFixed(decimals) : value}</span>
-              ${row.unit ? html`<span class="extra-unit">${row.unit}</span>` : ''}
-            </div>
-          `;
-        })}
-      </div>
-    `;
-  });
-}
-
-// Which Home Assistant timestamp the "last changed" line shows:
-// 'changed'  - the condition (state) changed, e.g. sunny to cloudy
-// 'updated'  - the state or any attribute changed (temperature, wind...)
-// 'reported' - the integration wrote a value, even an identical one (HA 2024.3+)
-// Falls back to last_changed when the chosen field is missing.
-lastChangedTimestamp() {
-  const field = {
-    updated: 'last_updated',
-    reported: 'last_reported',
-  }[this.config.last_changed_source] || 'last_changed';
-  return this.weather[field] || this.weather.last_changed;
-}
-
-renderLastUpdated() {
-  if (this.config.show_last_changed !== true) {
-    return html``;
-  }
-  const lastUpdatedString = this.lastChangedTimestamp();
-  const lastUpdatedTimestamp = new Date(lastUpdatedString).getTime();
-  // A missing or unparseable timestamp would make Intl.RelativeTimeFormat throw
-  // and take the whole card down with it.
-  if (!Number.isFinite(lastUpdatedTimestamp)) {
-    return html``;
-  }
-  const currentTimestamp = Date.now();
-  const timeDifference = currentTimestamp - lastUpdatedTimestamp;
-
-  const minutesAgo = Math.floor(timeDifference / (1000 * 60));
-  const hoursAgo = Math.floor(minutesAgo / 60);
-
-  const locale = this.language;
-
-  const formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
-
-  let formattedLastUpdated;
-
-  if (hoursAgo > 0) {
-    formattedLastUpdated = formatter.format(-hoursAgo, 'hour');
-  } else {
-    formattedLastUpdated = formatter.format(-minutesAgo, 'minute');
-  }
-
-  return html`
-    <div class="updated">
-      <div>
-        ${formattedLastUpdated}
-      </div>
-    </div>
-  `;
-}
 
   _fire(type, detail, options) {
     const node = this.shadowRoot;

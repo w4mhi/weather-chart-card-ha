@@ -6,6 +6,11 @@ globalThis.window = globalThis;
 const { default: WeatherChartCard } = await import('../src/main.js');
 const { DEFAULTS, FORECAST_DEFAULTS, configValue } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
+const { renderAttributes, renderSun } = await import('../src/sections/attributes.js');
+const { currentCondition, renderMain, roundTemperature } = await import('../src/sections/header.js');
+const { getWeatherIcon, renderForecastConditionIcons } = await import('../src/sections/icons.js');
+const { lastChangedTimestamp, renderLastUpdated } = await import('../src/sections/last-changed.js');
+const { getWindDirLabel, renderWind } = await import('../src/sections/wind.js');
 const { withAlpha } = await import('../src/colors.js');
 const { getZonedDateIndices, languageAndScript } = await import('../src/dates.js');
 const { convertWindSpeed, getWindDirIcon, getWindWarningColor } = await import('../src/wind.js');
@@ -310,21 +315,21 @@ test('animated icons are bundled, in the configured style, with custom icons fir
   assert.equal(generated, generateIconModule(), 'src/icon-data.js is stale: run npm run icons');
 
   const decode = (uri) => decodeURIComponent(uri.replace('data:image/svg+xml,', ''));
-  const style1 = makeCard().getWeatherIcon('sunny', 'above_horizon');
+  const style1 = getWeatherIcon(makeCard().config, 'sunny', 'above_horizon');
   assert.match(style1, /^data:image\/svg\+xml,/);
   assert.equal(decode(style1), readFileSync(new URL('../src/icons/clear-day.svg', import.meta.url), 'utf8').trim());
-  const style2 = makeCard({ icon_style: 'style2' }).getWeatherIcon('sunny', 'below_horizon');
+  const style2 = getWeatherIcon(makeCard({ icon_style: 'style2' }).config, 'sunny', 'below_horizon');
   assert.equal(decode(style2), readFileSync(new URL('../src/icons2/clear-night.svg', import.meta.url), 'utf8').trim());
 
-  const style3 = makeCard({ icon_style: 'style3' }).getWeatherIcon('rainy', 'below_horizon');
+  const style3 = getWeatherIcon(makeCard({ icon_style: 'style3' }).config, 'rainy', 'below_horizon');
   assert.equal(decode(style3), readFileSync(new URL('../src/icons3/overcast-night-rain.svg', import.meta.url), 'utf8').trim());
   // An unknown style falls back to style1.
-  assert.equal(makeCard({ icon_style: 'style9' }).getWeatherIcon('sunny', 'above_horizon'), style1);
-  assert.equal(makeCard({ icons: '/local/w/' }).getWeatherIcon('rainy', 'below_horizon'), '/local/w/overcast-night-rain.svg');
-  assert.equal(makeCard({ animated_icons: false }).getWeatherIcon('rainy'), 'hass:weather-rainy');
+  assert.equal(getWeatherIcon(makeCard({ icon_style: 'style9' }).config, 'sunny', 'above_horizon'), style1);
+  assert.equal(getWeatherIcon(makeCard({ icons: '/local/w/' }).config, 'rainy', 'below_horizon'), '/local/w/overcast-night-rain.svg');
+  assert.equal(getWeatherIcon(makeCard({ animated_icons: false }).config, 'rainy'), 'hass:weather-rainy');
   // A condition with no image (or no MDI icon) still gets an icon.
-  assert.equal(makeCard().getWeatherIcon('unavailable'), 'mdi:weather-cloudy-alert');
-  assert.equal(makeCard({ icons: '/local/w/' }).getWeatherIcon('unknown'), 'mdi:weather-cloudy-alert');
+  assert.equal(getWeatherIcon(makeCard().config, 'unavailable'), 'mdi:weather-cloudy-alert');
+  assert.equal(getWeatherIcon(makeCard({ icons: '/local/w/' }).config, 'unknown'), 'mdi:weather-cloudy-alert');
 });
 
 test('gestures: tap, hold and double tap, each only when configured', (t) => {
@@ -413,11 +418,11 @@ test('withAlpha re-tints rgb, rgba and hex colors', () => {
 });
 
 test('round_temp rounds the current temperature and feels like too', () => {
-  assert.equal(makeCard({ forecast: { round_temp: true } }).roundTemperature(11.3), 11);
-  assert.equal(makeCard({ forecast: { round_temp: true } }).roundTemperature(11.6), 12);
-  assert.equal(String(makeCard({ forecast: { round_temp: true } }).roundTemperature(-0.4)), '0');
-  assert.equal(makeCard().roundTemperature(11.36), 11.4);
-  assert.ok(Number.isNaN(makeCard().roundTemperature(NaN)));
+  assert.equal(roundTemperature(11.3, true), 11);
+  assert.equal(roundTemperature(11.6, true), 12);
+  assert.equal(String(roundTemperature(-0.4, true)), '0');
+  assert.equal(roundTemperature(11.36, false), 11.4);
+  assert.ok(Number.isNaN(roundTemperature(NaN, false)));
 });
 
 test('the three icon folders hold the same icon names', async () => {
@@ -520,16 +525,16 @@ test('the wind forecast names the direction under the arrow, unless turned off',
     { datetime: '2026-11-05T20:00:00Z', wind_speed: 4 },
   ];
   const labels = (c) => {
-    const strings = c.renderWind().strings.join('');
-    const values = JSON.stringify(c.renderWind().values, (k, v) => (typeof v === 'function' ? undefined : v));
+    const strings = renderWind(c).strings.join('');
+    const values = JSON.stringify(renderWind(c).values, (k, v) => (typeof v === 'function' ? undefined : v));
     return { hasClass: strings.includes('wind-dir-label') || values.includes('wind-dir-label'), values };
   };
   const shown = labels(card);
   assert.ok(shown.hasClass);
   // Compact names: N-NW becomes NNW; the slot without a bearing has no label.
   assert.ok(shown.values.includes('"NNW"') && shown.values.includes('"E"'));
-  assert.equal(card.getWindDirLabel(344.9), 'NNW');
-  assert.equal(card.getWindDirLabel(undefined), null);
+  assert.equal(getWindDirLabel(card, 344.9), 'NNW');
+  assert.equal(getWindDirLabel(card, undefined), null);
 
   const hidden = makeCard({ forecast: { type: 'daily', show_wind_direction: false } });
   hidden.forecasts = card.forecasts;
@@ -602,7 +607,7 @@ test('last_changed_source picks the Home Assistant timestamp, falling back to la
   const stamp = (config, entity = weather) => {
     const card = makeCard(config);
     card.weather = entity;
-    return card.lastChangedTimestamp();
+    return lastChangedTimestamp(card);
   };
   assert.equal(stamp({}), weather.last_changed);
   assert.equal(stamp({ last_changed_source: 'changed' }), weather.last_changed);
@@ -682,7 +687,7 @@ test('a missing last_changed timestamp does not break the card', () => {
   for (const show_last_changed of [false, true]) {
     const card = makeCard({ show_last_changed });
     card.weather = { state: 'sunny', attributes: {} };
-    assert.doesNotThrow(() => card.renderLastUpdated());
+    assert.doesNotThrow(() => renderLastUpdated(card));
   }
 });
 
@@ -766,9 +771,9 @@ test('wind speed in ft/s is converted', () => {
 
 test('a forecast without wind values (null) shows no wind', () => {
   const none = { datetime: '2026-12-22T11:00:00Z', wind_speed: null, wind_bearing: null };
-  assert.equal(plainText(makeWeatherCard({ forecasts: [none] }).renderWind()), '');
+  assert.equal(plainText(renderWind(makeWeatherCard({ forecasts: [none] }))), '');
   // A single gap keeps its empty column.
-  const mixed = templateText(makeWeatherCard({ forecasts: [none, { ...none, wind_speed: 0 }] }).renderWind());
+  const mixed = templateText(renderWind(makeWeatherCard({ forecasts: [none, { ...none, wind_speed: 0 }] })));
   assert.equal(mixed.match(/class="wind-detail"/g).length, 2);
   assert.equal(mixed.match(/class="wind-speed"/g).length, 1);
 });
@@ -792,10 +797,10 @@ test('missing current values are not shown as 0 or NaN', () => {
   for (const key of ['temperature', 'humidity', 'pressure', 'uv_index', 'windSpeed', 'windDirection', 'dew_point', 'wind_gust_speed', 'visibility']) {
     card[key] = null;
   }
-  assert.match(plainText(card.renderMain()), /^-- °C/);
-  assert.equal(plainText(card.renderAttributes()), '');
+  assert.match(plainText(renderMain(card)), /^-- °C/);
+  assert.equal(plainText(renderAttributes(card)), '');
   card.temperature = 0;
-  assert.match(plainText(card.renderMain()), /^0 °C/);
+  assert.match(plainText(renderMain(card)), /^0 °C/);
 });
 
 test('the current icon follows the home location when sun.sun has no usable state', () => {
@@ -804,10 +809,7 @@ test('the current icon follows the home location when sun.sun has no usable stat
       const card = makeWeatherCard();
       card.sun = sun;
       card.isDaytimeAt = () => isDay;
-      let shown;
-      card.renderWeatherIcon = (condition, sunState) => { shown = sunState; };
-      card.renderMain();
-      assert.equal(shown, isDay === false ? 'below_horizon' : 'above_horizon');
+      assert.equal(currentCondition(card).sunState, isDay === false ? 'below_horizon' : 'above_horizon');
     }
   }
 });
@@ -818,8 +820,8 @@ test('an invalid timezone falls back to the Home Assistant one', () => {
     forecasts: [{ datetime: '2026-12-22T11:00:00Z', condition: 'sunny' }] });
   assert.equal(card.getTimezone(), 'Europe/Berlin');
   assert.equal(card.getSunTimezone(), 'Europe/Berlin');
-  assert.doesNotThrow(() => card.renderSun());
-  assert.doesNotThrow(() => card.renderForecastConditionIcons());
+  assert.doesNotThrow(() => renderSun(card));
+  assert.doesNotThrow(() => renderForecastConditionIcons(card));
   card.config.timezone = 'Asia/Tokyo';
   assert.equal(card.getTimezone(), 'Asia/Tokyo');
   assert.equal(card.getSunTimezone(), 'Asia/Tokyo');
