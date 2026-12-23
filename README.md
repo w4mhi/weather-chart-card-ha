@@ -496,7 +496,7 @@ forecast:
 ```
 
 ### Icon on the Left
-Swap the main weather icon with the temperature and condition:
+Swap the main weather icon with the temperature and condition. Without a title, as here, this is also the most compact header:
 ```yaml
 type: custom:weather-chart-card-ha
 entity: weather.my_home
