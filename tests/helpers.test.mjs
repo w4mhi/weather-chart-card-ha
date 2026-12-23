@@ -4,8 +4,19 @@ import { test } from 'node:test';
 // main.js registers itself on `window`; Lit's Node build shims the DOM classes.
 globalThis.window = globalThis;
 const { default: WeatherChartCard } = await import('../src/main.js');
-const { DEFAULTS, FORECAST_DEFAULTS, configValue } = await import('../src/defaults.js');
+const { DEFAULTS, FORECAST_DEFAULTS, configValue, withIconPosition } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
+const { fillsGridCell } = await import('../src/size.js');
+const { renderAttributes, renderSun } = await import('../src/sections/attributes.js');
+const { currentCondition, renderMain, roundTemperature } = await import('../src/sections/header.js');
+const { getWeatherIcon, renderForecastConditionIcons } = await import('../src/sections/icons.js');
+const { precipitationNote } = await import('../src/editor/forecast-page.js');
+const { lastChangedTimestamp, renderLastUpdated } = await import('../src/sections/last-changed.js');
+const { getWindDirLabel, renderWind } = await import('../src/sections/wind.js');
+const { withAlpha } = await import('../src/colors.js');
+const { getZonedDateIndices, languageAndScript } = await import('../src/dates.js');
+const { convertWindSpeed, getWindDirIcon, getWindWarningColor } = await import('../src/wind.js');
+const { formatPressure, getPrecipitationAxisMax } = await import('../src/units.js');
 
 // A card with config and hass applied, without rendering it.
 function makeCard(config = {}, hass = {}) {
@@ -39,10 +50,9 @@ test('#2 weekday and month follow the card timezone, not the browser', () => {
   const card = makeCard({ locale: 'en' });
   // 23:30 UTC on Saturday 31 October is already Sunday 1 November in Tokyo.
   const instant = new Date('2026-10-31T23:30:00Z');
-  assert.deepEqual(card.getZonedDateIndices(instant, 'Asia/Tokyo'), { dayIndex: 0, monthIndex: 10 });
-  assert.deepEqual(card.getZonedDateIndices(instant, 'America/Los_Angeles'), { dayIndex: 6, monthIndex: 9 });
+  assert.deepEqual(getZonedDateIndices(instant, 'Asia/Tokyo'), { dayIndex: 0, monthIndex: 10 });
+  assert.deepEqual(getZonedDateIndices(instant, 'America/Los_Angeles'), { dayIndex: 6, monthIndex: 9 });
   assert.equal(card.getLocalizedDayNameFull(instant, 'Asia/Tokyo'), 'Sunday');
-  assert.equal(card.getLocalizedMonthName(instant, 'Asia/Tokyo'), 'November');
   assert.equal(card.getLocalizedMonthNameShort(instant, 'America/Los_Angeles'), 'OCT');
 });
 
@@ -86,6 +96,22 @@ test('#5 #13 the stub and the card share one set of defaults', () => {
   assert.equal(configValue({ forecast: { round_temp: true } }, 'forecast.round_temp'), true);
 });
 
+test('#79 icon on the left: 100px unless a size is set', () => {
+  const size = (config) => makeCard(config).config.main_icon_size;
+  assert.equal(size({}), 150);
+  assert.equal(size({ icon_position: 'left' }), 100);
+  assert.equal(size({ icon_position: 'left', main_icon_size: '' }), 100);
+  assert.equal(size({ icon_position: 'left', main_icon_size: 150 }), 150);
+  assert.equal(size({ icon_position: 'unknown' }), 150);
+  // The editor shows the size the card uses.
+  assert.equal(configValue({ icon_position: 'left' }, 'main_icon_size'), 100);
+  assert.equal(configValue({}, 'main_icon_size'), 150);
+  // Moving the icon drops a stored default size (the card picker writes one), not a chosen one.
+  assert.deepEqual(withIconPosition({ main_icon_size: 150 }, 'left'), { icon_position: 'left' });
+  assert.deepEqual(withIconPosition({ main_icon_size: 90 }, 'left'), { icon_position: 'left', main_icon_size: 90 });
+  assert.deepEqual(withIconPosition({ icon_position: 'left', main_icon_size: 100 }, 'center'), { icon_position: 'center' });
+});
+
 test('#7 Norwegian resolves through both nb and no', () => {
   assert.notEqual(makeCard({ locale: 'nb' }).ll('daily'), makeCard({ locale: 'en' }).ll('daily'));
   assert.equal(makeCard({ locale: 'no' }).ll('daily'), makeCard({ locale: 'nb' }).ll('daily'));
@@ -98,22 +124,21 @@ test('#10 precipitation bars use the display unit, with a matching axis ceiling'
   });
   card.forecasts = [{ datetime: '2026-10-21T00:00:00Z', temperature: 10, precipitation: 0.5 }];
   assert.deepEqual(card.computeForecastData({ config: card.config, forecastItems: 1 }).precip, [12.7]);
-  assert.equal(card.getPrecipitationAxisMax('mm', true), 4);
-  assert.equal(card.getPrecipitationAxisMax('mm', false), 20);
-  assert.equal(card.getPrecipitationAxisMax('cm', false), 2);
-  assert.equal(card.getPrecipitationAxisMax('in', false), 1);
+  assert.equal(getPrecipitationAxisMax('mm', true), 4);
+  assert.equal(getPrecipitationAxisMax('mm', false), 20);
+  assert.equal(getPrecipitationAxisMax('cm', false), 2);
+  assert.equal(getPrecipitationAxisMax('in', false), 1);
 });
 
 test('#11 pressure converts between every Home Assistant unit', () => {
-  const card = makeCard();
-  assert.deepEqual(card.formatPressure(1013.25, 'hPa', 'inHg'), { value: '29.92', unit: 'inHg' });
-  assert.deepEqual(card.formatPressure(1013.25, 'mbar', 'hPa'), { value: 1013, unit: 'hPa' });
-  assert.deepEqual(card.formatPressure(101.325, 'kPa', 'hPa'), { value: 1013, unit: 'hPa' });
-  assert.deepEqual(card.formatPressure(14.696, 'psi', 'mmHg'), { value: 760, unit: 'mmHg' });
-  assert.deepEqual(card.formatPressure(1013.25, 'hPa', 'kPa'), { value: '101.3', unit: 'kPa' });
+  assert.deepEqual(formatPressure(1013.25, 'hPa', 'inHg'), { value: '29.92', unit: 'inHg' });
+  assert.deepEqual(formatPressure(1013.25, 'mbar', 'hPa'), { value: 1013, unit: 'hPa' });
+  assert.deepEqual(formatPressure(101.325, 'kPa', 'hPa'), { value: 1013, unit: 'hPa' });
+  assert.deepEqual(formatPressure(14.696, 'psi', 'mmHg'), { value: 760, unit: 'mmHg' });
+  assert.deepEqual(formatPressure(1013.25, 'hPa', 'kPa'), { value: '101.3', unit: 'kPa' });
   // An unknown unit is shown as reported, labelled with its own unit.
-  assert.deepEqual(card.formatPressure(1013.25, 'weird', 'hPa'), { value: 1013, unit: 'weird' });
-  assert.deepEqual(card.formatPressure(undefined, 'hPa', 'hPa'), { value: undefined, unit: 'hPa' });
+  assert.deepEqual(formatPressure(1013.25, 'weird', 'hPa'), { value: 1013, unit: 'weird' });
+  assert.deepEqual(formatPressure(undefined, 'hPa', 'hPa'), { value: undefined, unit: 'hPa' });
 });
 
 test('#16 unknown and unavailable conditions fall back to Home Assistant translations', () => {
@@ -224,7 +249,7 @@ test('without auto-rotate only the forecast on screen stays subscribed', () => {
   card.syncForecastSubscriptions();
   card.handleForecastTypeToggle();
   assert.deepEqual(subscribed, ['daily', 'hourly']);
-  assert.deepEqual(Object.keys(card._forecastSubscriptions), ['hourly']);
+  assert.deepEqual(card._subscriptions.types, ['hourly']);
 });
 
 test('a single-point temperature gradient has a valid stop offset', () => {
@@ -298,7 +323,7 @@ test('config changes select the cached forecast before redrawing', async () => {
 
   assert.equal(card.forecasts, hourly);
   assert.equal(drawnForecasts.at(-1), hourly);
-  assert.deepEqual(Object.keys(card._forecastSubscriptions), ['hourly']);
+  assert.deepEqual(card._subscriptions.types, ['hourly']);
 });
 
 test('animated icons are bundled, in the configured style, with custom icons first', async () => {
@@ -308,21 +333,21 @@ test('animated icons are bundled, in the configured style, with custom icons fir
   assert.equal(generated, generateIconModule(), 'src/icon-data.js is stale: run npm run icons');
 
   const decode = (uri) => decodeURIComponent(uri.replace('data:image/svg+xml,', ''));
-  const style1 = makeCard().getWeatherIcon('sunny', 'above_horizon');
+  const style1 = getWeatherIcon(makeCard().config, 'sunny', 'above_horizon');
   assert.match(style1, /^data:image\/svg\+xml,/);
   assert.equal(decode(style1), readFileSync(new URL('../src/icons/clear-day.svg', import.meta.url), 'utf8').trim());
-  const style2 = makeCard({ icon_style: 'style2' }).getWeatherIcon('sunny', 'below_horizon');
+  const style2 = getWeatherIcon(makeCard({ icon_style: 'style2' }).config, 'sunny', 'below_horizon');
   assert.equal(decode(style2), readFileSync(new URL('../src/icons2/clear-night.svg', import.meta.url), 'utf8').trim());
 
-  const style3 = makeCard({ icon_style: 'style3' }).getWeatherIcon('rainy', 'below_horizon');
+  const style3 = getWeatherIcon(makeCard({ icon_style: 'style3' }).config, 'rainy', 'below_horizon');
   assert.equal(decode(style3), readFileSync(new URL('../src/icons3/overcast-night-rain.svg', import.meta.url), 'utf8').trim());
   // An unknown style falls back to style1.
-  assert.equal(makeCard({ icon_style: 'style9' }).getWeatherIcon('sunny', 'above_horizon'), style1);
-  assert.equal(makeCard({ icons: '/local/w/' }).getWeatherIcon('rainy', 'below_horizon'), '/local/w/overcast-night-rain.svg');
-  assert.equal(makeCard({ animated_icons: false }).getWeatherIcon('rainy'), 'hass:weather-rainy');
+  assert.equal(getWeatherIcon(makeCard({ icon_style: 'style9' }).config, 'sunny', 'above_horizon'), style1);
+  assert.equal(getWeatherIcon(makeCard({ icons: '/local/w/' }).config, 'rainy', 'below_horizon'), '/local/w/overcast-night-rain.svg');
+  assert.equal(getWeatherIcon(makeCard({ animated_icons: false }).config, 'rainy'), 'hass:weather-rainy');
   // A condition with no image (or no MDI icon) still gets an icon.
-  assert.equal(makeCard().getWeatherIcon('unavailable'), 'mdi:weather-cloudy-alert');
-  assert.equal(makeCard({ icons: '/local/w/' }).getWeatherIcon('unknown'), 'mdi:weather-cloudy-alert');
+  assert.equal(getWeatherIcon(makeCard().config, 'unavailable'), 'mdi:weather-cloudy-alert');
+  assert.equal(getWeatherIcon(makeCard({ icons: '/local/w/' }).config, 'unknown'), 'mdi:weather-cloudy-alert');
 });
 
 test('gestures: tap, hold and double tap, each only when configured', (t) => {
@@ -403,20 +428,19 @@ test('hourly slots are night between sunset and sunrise at the card location', (
 });
 
 test('withAlpha re-tints rgb, rgba and hex colors', () => {
-  const card = makeCard();
-  assert.equal(card.withAlpha('rgba(255, 152, 0, 1.0)', 0.2), 'rgba(255, 152, 0, 0.2)');
-  assert.equal(card.withAlpha('rgb(1,2,3)', 0.5), 'rgba(1, 2, 3, 0.5)');
-  assert.equal(card.withAlpha('#f80', 0.2), 'rgba(255, 136, 0, 0.2)');
-  assert.equal(card.withAlpha('#4473a0', 0.2), 'rgba(68, 115, 160, 0.2)');
-  assert.equal(card.withAlpha('orange', 0.2), 'rgba(127, 127, 127, 0.2)');
+  assert.equal(withAlpha('rgba(255, 152, 0, 1.0)', 0.2), 'rgba(255, 152, 0, 0.2)');
+  assert.equal(withAlpha('rgb(1,2,3)', 0.5), 'rgba(1, 2, 3, 0.5)');
+  assert.equal(withAlpha('#f80', 0.2), 'rgba(255, 136, 0, 0.2)');
+  assert.equal(withAlpha('#4473a0', 0.2), 'rgba(68, 115, 160, 0.2)');
+  assert.equal(withAlpha('orange', 0.2), 'rgba(127, 127, 127, 0.2)');
 });
 
 test('round_temp rounds the current temperature and feels like too', () => {
-  assert.equal(makeCard({ forecast: { round_temp: true } }).roundTemperature(11.3), 11);
-  assert.equal(makeCard({ forecast: { round_temp: true } }).roundTemperature(11.6), 12);
-  assert.equal(String(makeCard({ forecast: { round_temp: true } }).roundTemperature(-0.4)), '0');
-  assert.equal(makeCard().roundTemperature(11.36), 11.4);
-  assert.ok(Number.isNaN(makeCard().roundTemperature(NaN)));
+  assert.equal(roundTemperature(11.3, true), 11);
+  assert.equal(roundTemperature(11.6, true), 12);
+  assert.equal(String(roundTemperature(-0.4, true)), '0');
+  assert.equal(roundTemperature(11.36, false), 11.4);
+  assert.ok(Number.isNaN(roundTemperature(NaN, false)));
 });
 
 test('the three icon folders hold the same icon names', async () => {
@@ -440,10 +464,9 @@ test('the three icon folders hold the same icon names', async () => {
 });
 
 test('review: Traditional and Simplified Chinese are different languages', () => {
-  const card = makeCard();
-  assert.equal(card.languageAndScript('zh-TW'), card.languageAndScript('zh-Hant'));
-  assert.notEqual(card.languageAndScript('zh-Hant'), card.languageAndScript('zh-Hans'));
-  assert.equal(card.languageAndScript('ro-RO'), card.languageAndScript('ro'));
+  assert.equal(languageAndScript('zh-TW'), languageAndScript('zh-Hant'));
+  assert.notEqual(languageAndScript('zh-Hant'), languageAndScript('zh-Hans'));
+  assert.equal(languageAndScript('ro-RO'), languageAndScript('ro'));
   const localize = (key) => ({ 'component.weather.entity_component._.state.rainy': '下雨' })[key] || '';
   const traditional = makeCard({ locale: 'zh-Hant' }, { language: 'zh-Hans', localize });
   assert.equal(traditional.localizeCondition('rainy'), traditional.ll('rainy'));
@@ -503,14 +526,13 @@ test('review: keyboard and assistive clicks run the configured action, pointer c
 });
 
 test('a compass name gets the same arrow as its bearing in degrees', () => {
-  const card = makeCard();
   const names = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
   names.forEach((name, i) => {
-    assert.equal(card.getWindDirIcon(name), card.getWindDirIcon(i * 22.5), name);
+    assert.equal(getWindDirIcon(name), getWindDirIcon(i * 22.5), name);
   });
   // The arrow shows where the wind blows to: a north wind points south.
-  assert.equal(card.getWindDirIcon('N'), 'arrow-down');
-  assert.equal(card.getWindDirIcon('WNW'), 'arrow-bottom-right');
+  assert.equal(getWindDirIcon('N'), 'arrow-down');
+  assert.equal(getWindDirIcon('WNW'), 'arrow-bottom-right');
 });
 
 test('the wind forecast names the direction under the arrow, unless turned off', () => {
@@ -521,16 +543,16 @@ test('the wind forecast names the direction under the arrow, unless turned off',
     { datetime: '2026-11-05T20:00:00Z', wind_speed: 4 },
   ];
   const labels = (c) => {
-    const strings = c.renderWind().strings.join('');
-    const values = JSON.stringify(c.renderWind().values, (k, v) => (typeof v === 'function' ? undefined : v));
+    const strings = renderWind(c).strings.join('');
+    const values = JSON.stringify(renderWind(c).values, (k, v) => (typeof v === 'function' ? undefined : v));
     return { hasClass: strings.includes('wind-dir-label') || values.includes('wind-dir-label'), values };
   };
   const shown = labels(card);
   assert.ok(shown.hasClass);
   // Compact names: N-NW becomes NNW; the slot without a bearing has no label.
   assert.ok(shown.values.includes('"NNW"') && shown.values.includes('"E"'));
-  assert.equal(card.getWindDirLabel(344.9), 'NNW');
-  assert.equal(card.getWindDirLabel(undefined), null);
+  assert.equal(getWindDirLabel(card, 344.9), 'NNW');
+  assert.equal(getWindDirLabel(card, undefined), null);
 
   const hidden = makeCard({ forecast: { type: 'daily', show_wind_direction: false } });
   hidden.forecasts = card.forecasts;
@@ -603,7 +625,7 @@ test('last_changed_source picks the Home Assistant timestamp, falling back to la
   const stamp = (config, entity = weather) => {
     const card = makeCard(config);
     card.weather = entity;
-    return card.lastChangedTimestamp();
+    return lastChangedTimestamp(card);
   };
   assert.equal(stamp({}), weather.last_changed);
   assert.equal(stamp({ last_changed_source: 'changed' }), weather.last_changed);
@@ -683,7 +705,7 @@ test('a missing last_changed timestamp does not break the card', () => {
   for (const show_last_changed of [false, true]) {
     const card = makeCard({ show_last_changed });
     card.weather = { state: 'sunny', attributes: {} };
-    assert.doesNotThrow(() => card.renderLastUpdated());
+    assert.doesNotThrow(() => renderLastUpdated(card));
   }
 });
 
@@ -732,4 +754,240 @@ test('the editor asks the shown forecast whether it carries precipitation probab
   other._probeProbability();
   await flush();
   assert.equal(other._hasProbability, undefined);
+});
+
+// Visible text of a Lit template, without rendering it.
+function templateText(value) {
+  if (Array.isArray(value)) return value.map(templateText).join('');
+  if (value && value.strings) {
+    return value.strings.map((s, i) => s + (i < value.values.length ? templateText(value.values[i]) : '')).join('');
+  }
+  return value === null || value === undefined || ['function', 'symbol'].includes(typeof value) ? '' : String(value);
+}
+const plainText = (template) => templateText(template).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+// A card with a weather entity and forecast, as `set hass` leaves it.
+function makeWeatherCard({ config = {}, attributes = {}, forecasts = [], hass = {} } = {}) {
+  const card = makeCard(config, hass);
+  card.weather = { state: 'partlycloudy', attributes: { temperature_unit: '°C', wind_speed_unit: 'km/h', pressure_unit: 'hPa', ...attributes } };
+  card.unitSpeed = card.config.units.speed || card.weather.attributes.wind_speed_unit;
+  card.unitTemperature = card.config.units.temperature || '°C';
+  card.unitPressure = 'hPa';
+  card.language = 'en';
+  card.forecasts = forecasts;
+  card.forecastItems = forecasts.length;
+  return card;
+}
+
+test('wind speed in ft/s is converted', () => {
+  assert.equal(convertWindSpeed(100, 'km/h', 'ft/s'), 110);
+  assert.equal(convertWindSpeed(100, 'm/s', 'ft/s'), 30);
+  assert.equal(convertWindSpeed(100, 'ft/s', 'km/h'), 91);
+  assert.equal(convertWindSpeed(100, 'Bft', 'ft/s'), 11);
+  assert.match(getWindWarningColor(100, 'ft/s', true), /error-color/);
+});
+
+test('a forecast without wind values (null) shows no wind', () => {
+  const none = { datetime: '2026-12-22T11:00:00Z', wind_speed: null, wind_bearing: null };
+  assert.equal(plainText(renderWind(makeWeatherCard({ forecasts: [none] }))), '');
+  // A single gap keeps its empty column.
+  const mixed = templateText(renderWind(makeWeatherCard({ forecasts: [none, { ...none, wind_speed: 0 }] })));
+  assert.equal(mixed.match(/class="wind-detail"/g).length, 2);
+  assert.equal(mixed.match(/class="wind-speed"/g).length, 1);
+});
+
+test('a missing forecast high is a gap, not 0', () => {
+  const forecasts = [{ temperature: null, templow: 1 }, { templow: 1 }, { temperature: 0, templow: -1 }];
+  assert.deepEqual(makeWeatherCard({ forecasts }).computeForecastData().tempHigh, [null, null, 0]);
+  const fahrenheit = makeWeatherCard({ forecasts, config: { units: { temperature: '°F' } } });
+  assert.deepEqual(fahrenheit.computeForecastData().tempHigh, [null, null, 32]);
+});
+
+test('a missing high adds no color to the temperature gradient', () => {
+  const stops = [];
+  const ctx = { createLinearGradient: () => ({ addColorStop: (position) => stops.push(position) }) };
+  makeCard().createTemperatureGradient([20, null, 30], '°C', ctx, { left: 0, right: 100 });
+  assert.deepEqual(stops, [0, 1]);
+});
+
+test('missing current values are not shown as 0 or NaN', () => {
+  const card = makeWeatherCard({ config: { show_dew_point: true, show_wind_gust_speed: true, show_visibility: true, show_sun: false } });
+  for (const key of ['temperature', 'humidity', 'pressure', 'uv_index', 'windSpeed', 'windDirection', 'dew_point', 'wind_gust_speed', 'visibility']) {
+    card[key] = null;
+  }
+  assert.match(plainText(renderMain(card)), /^-- °C/);
+  assert.equal(plainText(renderAttributes(card)), '');
+  card.temperature = 0;
+  assert.match(plainText(renderMain(card)), /^0 °C/);
+});
+
+test('the current icon follows the home location when sun.sun has no usable state', () => {
+  for (const sun of [null, { state: 'unknown', attributes: {} }, { state: 'unavailable', attributes: {} }]) {
+    for (const isDay of [true, false, null]) {
+      const card = makeWeatherCard();
+      card.sun = sun;
+      card.isDaytimeAt = () => isDay;
+      assert.equal(currentCondition(card).sunState, isDay === false ? 'below_horizon' : 'above_horizon');
+    }
+  }
+});
+
+test('an invalid timezone falls back to the Home Assistant one', () => {
+  const hass = { config: { time_zone: 'Europe/Berlin', latitude: 52, longitude: 13, unit_system: { length: 'km', temperature: '°C' } } };
+  const card = makeWeatherCard({ config: { timezone: 'Mars/Base', sun_timezone: 'Nope', forecast: { type: 'hourly' } }, hass,
+    forecasts: [{ datetime: '2026-12-22T11:00:00Z', condition: 'sunny' }] });
+  assert.equal(card.getTimezone(), 'Europe/Berlin');
+  assert.equal(card.getSunTimezone(), 'Europe/Berlin');
+  assert.doesNotThrow(() => renderSun(card));
+  assert.doesNotThrow(() => renderForecastConditionIcons(card));
+  card.config.timezone = 'Asia/Tokyo';
+  assert.equal(card.getTimezone(), 'Asia/Tokyo');
+  assert.equal(card.getSunTimezone(), 'Asia/Tokyo');
+});
+
+test('#82 a forecast without precipitation amounts falls back to probability', () => {
+  const chance = { precipitation_probability: 70 };
+  const type = (forecasts, forecast = {}) => makeWeatherCard({ forecasts, config: { forecast } }).getPrecipitationType();
+  assert.equal(type([chance, { ...chance, precipitation: null }]), 'probability');
+  assert.deepEqual(makeWeatherCard({ forecasts: [chance] }).computeForecastData().precip, [70]);
+  // Any amount, even 0, means the integration reports amounts.
+  assert.equal(type([chance, { ...chance, precipitation: 0 }]), 'rainfall');
+  // Nothing to fall back to.
+  assert.equal(type([{ temperature: 1 }]), 'rainfall');
+  assert.equal(type([]), 'rainfall');
+  // The probability is already on the chart as a line.
+  assert.equal(type([chance], { show_probability_line: true }), 'rainfall');
+  assert.equal(type([{ precipitation: 2 }], { precipitation_type: 'probability' }), 'probability');
+});
+
+test('#82 the editor notes a forecast without precipitation amounts', () => {
+  const Editor = customElements.get('weather-chart-card-ha-editor');
+  const answer = (forecast) => {
+    const editor = new Editor();
+    editor.setConfig({ entity: 'weather.home' });
+    editor.hass = { states: {}, connection: { subscribeMessage(callback) {
+      callback({ forecast });
+      return Promise.resolve(() => {});
+    } } };
+    editor._probeProbability();
+    return plainText(precipitationNote(editor));
+  };
+  assert.match(answer([{ precipitation_probability: 40 }]), /no precipitation amount/);
+  assert.equal(answer([{ precipitation_probability: 40, precipitation: 0 }]), '');
+  assert.equal(plainText(precipitationNote(new Editor())), ''); // not known yet
+});
+
+test('#77 gradient colors stay readable on light and dark cards', () => {
+  const luminance = (rgb) => {
+    const [r, g, b] = rgb.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => {
+    const [dark, light] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    return (light + 0.05) / (dark + 0.05);
+  };
+  const card = makeCard();
+  for (const [light, background] of [[true, [255, 255, 255]], [false, [28, 28, 28]]]) {
+    card._lightBackground = light;
+    for (const range of [null, { min: -10, max: 35 }]) {
+      const colors = new Set();
+      for (let temp = -15; temp <= 40; temp += 0.5) {
+        const color = card.getTemperatureColorWithRange(temp, '°C', range);
+        colors.add(color);
+        const ratio = contrast(color.match(/[\d.]+/g).slice(0, 3).map(Number), background);
+        assert.ok(ratio >= 3, `${temp}°C ${color} on ${background}: ${ratio.toFixed(2)}`);
+      }
+      if (!range) assert.equal(colors.size, 6);
+    }
+  }
+  // Dark cards keep the original yellow.
+  assert.equal(card.getTemperatureColorWithRange(24, '°C', null), 'rgba(255, 241, 118, 1.0)');
+});
+
+// Text of the current values with custom sensors, through the real `set hass`.
+function sensorCardText(sensors, { units = {}, attributes = {} } = {}) {
+  const card = new WeatherChartCard();
+  card.syncForecastSubscriptions = () => {};
+  card.setConfig({
+    entity: 'weather.home', units, locale: 'en', show_sun: false, show_feels_like: true, show_dew_point: true, show_wind_gust_speed: true,
+    ...Object.fromEntries(Object.keys(sensors).map((key) => [key, `sensor.${key}`])),
+  });
+  card.hass = {
+    language: 'en',
+    config: { time_zone: 'UTC', unit_system: { length: 'km', temperature: '°C' } },
+    states: {
+      'weather.home': { state: 'sunny', attributes: {
+        temperature: 20, apparent_temperature: 19, dew_point: 10, temperature_unit: '°C',
+        pressure: 1000, pressure_unit: 'hPa', wind_speed: 36, wind_gust_speed: 72, wind_speed_unit: 'km/h', ...attributes,
+      } },
+      ...Object.fromEntries(Object.entries(sensors).map(([key, [state, unit]]) =>
+        [`sensor.${key}`, { state, attributes: unit ? { unit_of_measurement: unit } : {} }])),
+    },
+  };
+  return `${plainText(renderMain(card))} ${plainText(renderAttributes(card))}`;
+}
+
+test('custom sensors are converted from their own unit', () => {
+  const sensors = {
+    temp: ['68', '°F'], feels_like: ['50', '°F'], dew_point: ['41', '°F'],
+    press: ['30', 'inHg'], windspeed: ['5', 'm/s'], wind_gust_speed: ['10', 'm/s'],
+  };
+  const text = sensorCardText(sensors);
+  assert.match(text, /^20 °C/);
+  assert.match(text, /Feels like 10°C/i);
+  assert.match(text, /1016 hPa 5 °C 18 km\/h 36 km\/h$/);
+
+  // With display units set, and already in the sensors' unit: shown unchanged.
+  const own = sensorCardText(sensors, { units: { temperature: '°F', pressure: 'inHg', speed: 'm/s' } });
+  assert.match(own, /^68 °F/);
+  assert.match(own, /Feels like 50°F/i);
+  assert.match(own, /30\.00 inHg 41 °F 5 m\/s 10 m\/s$/);
+});
+
+test('each custom sensor uses its own unit, the other values the weather entity\'s', () => {
+  const text = sensorCardText({ windspeed: ['5', 'm/s'] }, { units: { speed: 'mph', temperature: '°F' } });
+  assert.match(text, /^68 °F/);
+  assert.match(text, /1000 hPa 50 °F 11 mph 45 mph$/);
+});
+
+test('without a usable sensor unit the weather entity\'s unit applies', () => {
+  const options = { units: { temperature: '°F', speed: 'm/s' } };
+  for (const unit of [undefined, 'whatever']) {
+    const text = sensorCardText({ temp: ['10', unit], windspeed: ['18', unit], press: ['990', unit] }, options);
+    assert.match(text, /^50 °F/);
+    assert.match(text, /990 hPa 50 °F 5 m\/s 20 m\/s$/);
+  }
+  // An unavailable sensor falls back to the entity's value, so to its unit too.
+  assert.match(sensorCardText({ windspeed: ['unavailable', 'mph'] }), / 36 km\/h 72 km\/h$/);
+});
+
+test('grid options: full width, auto rows, and a minimum that follows the visible parts', () => {
+  const minRows = (config) => makeCard(config).getGridOptions().min_rows;
+  assert.deepEqual(makeCard().getGridOptions(), { columns: 12, rows: 'auto', min_columns: 6, min_rows: 7 });
+  assert.equal(minRows({ title: '', show_main: false }), 4);
+  assert.equal(minRows({ title: '', show_forecast: false }), 5);
+  assert.ok(minRows({ show_attributes: false }) < minRows({}));
+  assert.ok(minRows({ main_icon_size: 400, title: '' }) > minRows({ title: '' }));
+  // The chart gives way in a fixed cell, so its configured height does not raise the minimum.
+  assert.equal(minRows({ forecast: { chart_height: 600 } }), minRows({}));
+  // Values a hand-written config or the editor can leave behind.
+  assert.equal(minRows({ main_icon_size: '', icons_size: 'x', forecast: { chart_height: null } }), minRows({}));
+});
+
+test('card size follows the visible parts and the chart height', () => {
+  const size = (config) => makeCard(config).getCardSize();
+  assert.equal(size({}), 11); // about 513px, in units of 50px
+  assert.equal(size({ title: '', show_main: false }), 6);
+  assert.equal(size({ forecast: { chart_height: 380 } }), size({}) + 4);
+});
+
+test('only a fixed row count in a Sections grid makes the card fill its cell', () => {
+  const fills = (config, layout = 'grid') => fillsGridCell(makeCard(config).config, layout);
+  assert.equal(fills({ grid_options: { rows: 8 } }), true);
+  assert.equal(fills({ layout_options: { grid_rows: 8 } }), true);
+  assert.equal(fills({}), false);
+  assert.equal(fills({ grid_options: { rows: 'auto' } }), false);
+  // Home Assistant ignores layout_options once grid_options exists.
+  assert.equal(fills({ grid_options: { columns: 6 }, layout_options: { grid_rows: 8 } }), false);
+  assert.equal(fills({ grid_options: { rows: 8 } }, null), false);
 });

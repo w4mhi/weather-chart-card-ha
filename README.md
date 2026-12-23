@@ -167,14 +167,14 @@ units:
 | show_description      | boolean | false                    | Show or hide the weather description on the card.                                                  |
 | show_last_changed     | boolean | false                    | Show or hide when last data changed on the card.                                                   |
 | last_changed_source   | string  | 'changed'                | Which timestamp `show_last_changed` shows: 'changed' (the condition changed), 'updated' (the condition or any attribute changed), 'reported' (Home Assistant last received a value, HA 2024.3+). |
-| show_version          | boolean | true                     | Show the card version in the bottom corner. |
 | show_forecast_toggle  | boolean | false                    | Show or hide the Daily/Hourly toggle button in the top-right corner.                               |
 | use_12hour_format     | boolean | false                    | Display time in 12-hour format (AM/PM) instead of 24-hour format.                                  |
 | icons                 | string  | none                     | Path to the location of custom icons in svg format, for example `/local/weather-icons/`. Takes priority over the bundled animated icons. |
 | animated_icons        | boolean | true                     | Use the animated icons bundled with the card (no network needed). `false` uses MDI icons.          |
 | icon_style            | string  | 'style1'                 | Animated icon set: 'style1' (filled) and 'style2' (outline) by Bas Milius, 'style3' by amCharts. |
+| icon_position         | string  | 'center'                 | Main weather icon: 'center', or 'left' to swap it with the temperature and condition. On the left it sits below the title, and shrinks when a narrow card has no room for it. |
 | icons_size            | number  | 30                       | The size of the animated or custom icons in pixels.                                                |
-| main_icon_size        | number  | 150                      | Size of main current weather icon in pixels.                                                       |
+| main_icon_size        | number  | 150                      | Size of main current weather icon in pixels. With `icon_position: left` the default is 100.        |
 | current_temp_size     | number  | 35                       | The size of the current temperature in pixels.                                                     |
 | time_size             | number  | 26                       | The size of the current time in pixels.                                                            |
 | day_date_size         | number  | 15                       | The size of the current day and date in pixels.                                                    |
@@ -190,7 +190,7 @@ units:
 
 | Name                           | Type    | Default                  | Description                                                                                        |
 | ------------------------------ | ------- | -------------------------|--------------------------------------------------------------------------------------------------- |
-| precipitation_type             | string  | rainfall                 | Show precipitation in 'rainfall' or 'probability'.                                                 |
+| precipitation_type             | string  | rainfall                 | Show precipitation in 'rainfall' or 'probability'. With 'rainfall', a forecast that has no amounts at all (e.g. Environment Canada) shows its probability instead, unless `show_probability_line` is on. |
 | show_probability               | boolean | false                    | Also show probability value when precipitation_type = rainfall. (Only when available)              |
 | show_precipitation_labels      | boolean | true                     | Show the value printed on each precipitation bar (e.g. `0.1 in` or `35%`). Set to `false` to keep the bars but drop the text. |
 | compact_precipitation_labels   | boolean | false                    | Print precipitation values without the box and the rainfall unit (`0.4` instead of `0.4 mm`), and hide a value that would overlap its neighbour. Useful for many hourly forecasts on a narrow screen. |
@@ -206,7 +206,7 @@ units:
 | gradient_preset                | string  | temperate                | Range for 'climate_preset' (and the 'adaptive' fallback): 'temperate', 'continental', 'subarctic', 'polar', 'hot_arid'. |
 | chart_datetime_color           | string  | primary-text-color       | Chart day or hour color                                                                            |
 | chart_text_color               | string  | none                     | Chart text color                                                                                   |
-| chart_height                   | number  | 180                      | Adjust the forecast chart height                                                                   |
+| chart_height                   | number  | 180                      | Adjust the forecast chart height. Not used with a fixed number of rows in a [Sections dashboard](#sections-dashboards). |
 | condition_icons                | boolean | true                     | Show or hide forecast condition icons.                                                             |
 | show_wind_forecast             | boolean | true                     | Show or hide wind forecast on the card.                                                            |
 | show_wind_direction            | boolean | true                     | Name the wind direction (where it comes from, e.g. NNW) under each forecast arrow.                 |
@@ -232,6 +232,8 @@ units:
 | probability_line_color         | string  | rgba(25,118,210,0.9)     | Colour of the probability line.                                                                    |
 
 ### Units of Measurement
+
+Values from custom sensors are converted from the sensor's own unit. A sensor without a unit is taken to use the weather entity's.
 
 | Name                 | Type    | Default                  | Description                                                                                        |
 | -------------------- | ------- | -------------------------|--------------------------------------------------------------------------------------------------- |
@@ -292,6 +294,17 @@ show_main: false
 type: custom:weather-chart-card-ha
 entity: weather.my_home
 show_forecast: false
+```
+
+### Sections Dashboards
+In a Sections view the card takes the full section width and as much height as it needs. Choose a number of rows in the card's **Layout** tab, or in YAML, and the chart grows or shrinks to fill them; `chart_height` then has no effect.
+
+```yaml
+type: custom:weather-chart-card-ha
+entity: weather.my_home
+grid_options:
+  columns: 12
+  rows: 8
 ```
 
 ### Chart Only (Minimal View)
@@ -364,6 +377,8 @@ The card automatically colors the high temperature line based on comfort levels 
 - **22-26°C / 72-79°F**: Yellow (Pleasant/Warm)
 - **26-32°C / 79-90°F**: Orange (Hot)
 - **> 32°C / 90°F**: Red (Very Hot)
+
+On a light card background, the light blue, green, yellow and orange are darker so they stay readable.
 
 The night temperature line displays as a dashed line in solid color for easy distinction.
 
@@ -478,6 +493,18 @@ forecast:
   night_shading: true             # bands from sunset to sunrise
   show_probability_line: true     # rain chance over the rainfall bars
   fill_temperature_range: true    # daily view: shade between high and low
+```
+
+### Icon on the Left
+Swap the main weather icon with the temperature and condition. Without a title, as here, this is also the most compact header:
+```yaml
+type: custom:weather-chart-card-ha
+entity: weather.my_home
+title: ''
+icon_position: left
+show_time: true
+show_day: true
+show_date: true
 ```
 
 ### Custom Icon Sizes
