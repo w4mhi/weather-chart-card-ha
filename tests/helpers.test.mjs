@@ -7,10 +7,11 @@ const { default: WeatherChartCard } = await import('../src/main.js');
 const { DEFAULTS, FORECAST_DEFAULTS, configValue, withIconPosition } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
 const { fillsGridCell } = await import('../src/size.js');
+const { renderOwnEntities, withEntityIds } = await import('../src/sections/own-entities.js');
 const { renderAttributes, renderSun } = await import('../src/sections/attributes.js');
 const { currentCondition, renderMain, roundTemperature } = await import('../src/sections/header.js');
 const { getWeatherIcon, renderForecastConditionIcons } = await import('../src/sections/icons.js');
-const { precipitationNote } = await import('../src/editor/forecast-page.js');
+const { precipitationNote } = await import('../src/editor/forecast-panel.js');
 const { lastChangedTimestamp, renderLastUpdated } = await import('../src/sections/last-changed.js');
 const { getWindDirLabel, renderWind } = await import('../src/sections/wind.js');
 const { withAlpha } = await import('../src/colors.js');
@@ -990,4 +991,128 @@ test('only a fixed row count in a Sections grid makes the card fill its cell', (
   // Home Assistant ignores layout_options once grid_options exists.
   assert.equal(fills({ grid_options: { columns: 6 }, layout_options: { grid_rows: 8 } }), false);
   assert.equal(fills({ grid_options: { rows: 8 } }, null), false);
+});
+
+// A connected card's `set hass`, counting the full passes and the forecast syncs.
+function makeUpdatingCard(config = {}) {
+  const card = new WeatherChartCard();
+  card.setConfig({ entity: 'weather.home', ...config });
+  const counts = { renders: 0, syncs: 0 };
+  // Lit calls this for every property set, then asks hasChanged() whether to render.
+  card.requestUpdate = (name, oldValue, options) => {
+    if (name === undefined || (options.hasChanged || ((value, old) => value !== old))(card[name], oldValue)) counts.renders += 1;
+  };
+  card.syncForecastSubscriptions = () => { counts.syncs += 1; };
+  const base = {
+    states: {
+      'weather.home': { state: 'sunny', attributes: { temperature: 20 } },
+      'sensor.other': { state: '1', attributes: {} },
+      'sensor.rain': { state: '1', attributes: {} },
+    },
+    language: 'en', config: { time_zone: 'UTC', unit_system: {} }, themes: { theme: 'default' }, connection: {},
+  };
+  const change = (id, state) => ({ ...base, states: { ...base.states, [id]: { state, attributes: { temperature: 21 } } } });
+  return { card, counts, base, change };
+}
+
+test('an update that touches none of the card\'s entities does no work', () => {
+  const { card, counts, base, change } = makeUpdatingCard();
+  card.hass = base;
+  assert.equal(counts.syncs, 1);
+  counts.renders = 0;
+  const unrelated = change('sensor.other', '2');
+  card.hass = unrelated;
+  assert.deepEqual(counts, { renders: 0, syncs: 1 });
+  // The newest object is kept all the same, for later reads.
+  assert.equal(card._hass, unrelated);
+
+  card.hass = change('weather.home', 'rainy');
+  assert.equal(counts.syncs, 2);
+  assert.ok(counts.renders > 0);
+  assert.equal(card.temperature, 21);
+});
+
+test('every entity in the config, and what Home Assistant sends along, counts as a change', () => {
+  const uses = (config) => {
+    const { card, counts, base, change } = makeUpdatingCard(config);
+    card.hass = base;
+    card.hass = change('sensor.rain', '2');
+    return counts.syncs === 2;
+  };
+  assert.equal(uses({}), false);
+  for (const key of ['temp', 'feels_like', 'description', 'press', 'humid', 'uv', 'winddir', 'windspeed', 'dew_point', 'wind_gust_speed', 'visibility']) {
+    assert.equal(uses({ [key]: 'sensor.rain' }), true, key);
+  }
+  assert.equal(uses({ entities: ['sensor.rain'] }), true);
+  assert.equal(uses({ entities: [{ entity: 'sensor.rain' }] }), true);
+  assert.equal(uses({ forecast: { daily_entity: 'sensor.rain' } }), true);
+  assert.equal(uses({ forecast: { hourly_entity: 'sensor.rain' } }), true);
+  assert.equal(uses({ forecast: { extra_rows: [{ entity: 'sensor.rain' }] } }), true);
+
+  for (const part of [{ language: 'de' }, { themes: { theme: 'dark' } }, { config: { time_zone: 'Asia/Tokyo', unit_system: {} } }, { connection: {} }, { localize: () => '' }]) {
+    const { card, counts, base } = makeUpdatingCard();
+    card.hass = base;
+    card.hass = { ...base, ...part };
+    assert.equal(counts.syncs, 2, Object.keys(part)[0]);
+  }
+});
+
+test('a skipped update never leaves the card stale', (t) => {
+  const { card, counts, base } = makeUpdatingCard();
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  card.hass = base;
+  card.hass = { ...base };
+  assert.equal(counts.syncs, 1);
+  // Relative times and day/night move on without any entity changing.
+  t.mock.timers.tick(60_000);
+  card.hass = { ...base };
+  assert.equal(counts.syncs, 2);
+  // A new config reads its entities from the next update.
+  card.setConfig({ entity: 'weather.home', temp: 'sensor.rain' });
+  card.hass = { ...base };
+  assert.equal(counts.syncs, 3);
+  assert.equal(card.temperature, '1');
+  // Leaving the view closes the forecast subscriptions; coming back reopens them.
+  card.disconnectedCallback();
+  card.hass = { ...base };
+  assert.equal(counts.syncs, 4);
+});
+
+test('#69 own entities show name, icon and value', () => {
+  const states = {
+    'sensor.rain_day': { state: '12.345', attributes: { friendly_name: 'Rain today', unit_of_measurement: 'mm', icon: 'mdi:weather-pouring' } },
+    'sensor.rain_week': { state: '40', attributes: { friendly_name: 'Rain week', unit_of_measurement: 'mm', last_reset: 'Monday' } },
+    'sensor.down': { state: 'unavailable', attributes: { friendly_name: 'Rain month', unit_of_measurement: 'mm' } },
+    'binary_sensor.window': { state: 'off', attributes: { friendly_name: 'Window' } },
+  };
+  const text = (entities, config = {}, hass = {}) => plainText(renderOwnEntities(makeCard({ entities, ...config }, { states, ...hass })));
+  assert.equal(text(['sensor.rain_day']), 'Rain today 12.345 mm');
+  assert.equal(text([{ entity: 'sensor.rain_day', name: 'Today', decimals: 1 }, 'sensor.rain_week']), 'Today 12.3 mm Rain week 40 mm');
+  assert.equal(text([{ entity: 'sensor.rain_day', name: '', unit: 'l/m²' }]), '12.345 l/m²');
+  assert.equal(text([{ entity: 'sensor.rain_week', attribute: 'last_reset' }]), 'Rain week Monday');
+  // An entity that is down, or misspelled, keeps its place.
+  assert.equal(text(['sensor.down', 'sensor.typo']), 'Rain month -- sensor.typo --');
+  // Home Assistant's own formatting: precision, translated states.
+  assert.equal(text(['binary_sensor.window'], {}, { formatEntityState: () => 'Closed' }), 'Window Closed');
+  // Part of the current conditions, but not of their attributes row.
+  assert.equal(text(['sensor.rain_week'], { show_main: false }), '');
+  assert.equal(text(['sensor.rain_week'], { show_attributes: false }), 'Rain week 40 mm');
+  // Nothing usable in the option.
+  for (const entities of [undefined, null, [], 'sensor.rain_day', [null, {}, 5]]) assert.equal(text(entities), '');
+  assert.equal(text([{ entity: 'sensor.rain_day', decimals: 500 }]), 'Rain today 12.345 mm');
+});
+
+test('#69 own entities raise the minimum size', () => {
+  const size = (entities) => makeCard({ entities }).getCardSize();
+  assert.ok(size(['a.a', 'a.b', 'a.c', 'a.d']) > size([]));
+  assert.ok(makeCard({ entities: ['a.a', 'a.b', 'a.c', 'a.d'] }).getGridOptions().min_rows > makeCard().getGridOptions().min_rows);
+});
+
+test('#69 picking entities in the editor keeps names and icons written in YAML', () => {
+  const named = { entity: 'sensor.a', name: 'A', icon: 'mdi:water' };
+  assert.deepEqual(withEntityIds({ entities: [named, 'sensor.b'] }, ['sensor.b', 'sensor.a', 'sensor.c']).entities, ['sensor.b', named, 'sensor.c']);
+  // The same entity twice, with different attributes.
+  const twice = [{ entity: 'sensor.a', attribute: 'x' }, { entity: 'sensor.a', attribute: 'y' }];
+  assert.deepEqual(withEntityIds({ entities: twice }, ['sensor.a', 'sensor.a']).entities, twice);
+  assert.equal('entities' in withEntityIds({ entities: ['sensor.b'] }, []), false);
 });

@@ -7,6 +7,15 @@ export function getExtraRows(config) {
 }
 
 /**
+ * A `decimals` option, or null when it is missing or invalid: toFixed() and
+ * toLocaleString() throw outside 0..100, which would break the whole card.
+ */
+export function parseDecimals(value) {
+  const number = Number(value);
+  return value != null && value !== '' && Number.isInteger(number) && number >= 0 && number <= 100 ? number : null;
+}
+
+/**
  * Extra rows of per-day values under the forecast (e.g. sunshine hours or a PV
  * yield forecast), read from a list attribute of any entity:
  *   forecast:
@@ -51,9 +60,7 @@ export function renderExtraRows(card) {
     if (!dateKeys.some((key) => key in byDate)) {
       return html``;
     }
-    // toFixed() throws outside 0..100; ignore invalid values instead of breaking the card.
-    const d = Number(row.decimals);
-    const decimals = row.decimals != null && row.decimals !== '' && Number.isInteger(d) && d >= 0 && d <= 100 ? d : null;
+    const decimals = parseDecimals(row.decimals);
 
     return html`
       <div class="extra-row" @click="${() => card.showMoreInfo(row.entity)}">

@@ -1,18 +1,22 @@
 import { LitElement, html } from 'lit';
 import { configValue, withIconPosition } from './defaults.js';
-import { alternatePage } from './editor/alternate-page.js';
-import { climatePage } from './editor/climate-page.js';
-import { forecastPage } from './editor/forecast-page.js';
+import { colorsPanel } from './editor/colors-panel.js';
+import { conditionsPanel } from './editor/conditions-panel.js';
+import { forecastPanel } from './editor/forecast-panel.js';
 import { generalSettings } from './editor/general.js';
-import { mainPage } from './editor/main-page.js';
+import { headerPanel } from './editor/header-panel.js';
+import { iconsPanel } from './editor/icons-panel.js';
+import { locationPanel } from './editor/location-panel.js';
+import { sensorsPanel } from './editor/sensors-panel.js';
 import { editorStyles } from './editor/styles.js';
-import { unitsPage } from './editor/units-page.js';
+import { unitsPanel } from './editor/units-panel.js';
+import { windPanel } from './editor/wind-panel.js';
+import { withEntityIds } from './sections/own-entities.js';
 
 class WeatherChartCardEditor extends LitElement {
   static get properties() {
     return {
       _config: { type: Object },
-      currentPage: { type: String },
       entities: { type: Array },
       hass: { type: Object },
       _entity: { type: String },
@@ -24,7 +28,6 @@ class WeatherChartCardEditor extends LitElement {
 
   constructor() {
     super();
-    this.currentPage = 'card';
     this._entity = '';
     this.entities = [];
     this._cityInput = '';
@@ -235,16 +238,6 @@ class WeatherChartCardEditor extends LitElement {
     this.requestUpdate();
   }
 
-  _handleStyleChange(event) {
-    if (!this._config) {
-      return;
-    }
-    const newConfig = JSON.parse(JSON.stringify(this._config));
-    newConfig.forecast = { ...newConfig.forecast, style: event.target.value };
-    this.configChanged(newConfig);
-    this.requestUpdate();
-  }
-
   _handleIconPositionChange(event) {
     if (!this._config) {
       return;
@@ -253,23 +246,11 @@ class WeatherChartCardEditor extends LitElement {
     this.requestUpdate();
   }
 
-  _handleTypeChange(event) {
+  _handleOwnEntitiesChange(event) {
     if (!this._config) {
       return;
     }
-    const newConfig = JSON.parse(JSON.stringify(this._config));
-    newConfig.forecast = { ...newConfig.forecast, type: event.target.value };
-    this.configChanged(newConfig);
-    this.requestUpdate();
-  }
-
-  _handleIconStyleChange(event) {
-    if (!this._config) {
-      return;
-    }
-    const newConfig = JSON.parse(JSON.stringify(this._config));
-    newConfig.icon_style = event.target.value;
-    this.configChanged(newConfig);
+    this.configChanged(withEntityIds(this._config, event.detail.value.entities));
     this.requestUpdate();
   }
 
@@ -289,11 +270,6 @@ class WeatherChartCardEditor extends LitElement {
     this.configChanged(newConfig);
     this._config = newConfig;
     this.requestUpdate();
-  }
-
-  _handlePrecipitationTypeChange(e) {
-    const newValue = e.target.value;
-    this.config.forecast.precipitation_type = newValue;
   }
 
   _formValueChanged(event) {
@@ -387,11 +363,6 @@ class WeatherChartCardEditor extends LitElement {
     this.requestUpdate();
   }
 
-  showPage(pageName) {
-    this.currentPage = pageName;
-    this.requestUpdate();
-  }
-
   render() {
     if (this._config && this._config.entity !== this._entity) {
       this._entity = this._config.entity;
@@ -399,22 +370,16 @@ class WeatherChartCardEditor extends LitElement {
 
     return html`
       ${editorStyles}
-      <div>
       ${generalSettings(this)}
-
-      <div class="buttons-container">
-        <button class="page-button ${this.currentPage === 'card' ? 'active' : ''}" @click="${() => this.showPage('card')}">Main</button>
-        <button class="page-button ${this.currentPage === 'forecast' ? 'active' : ''}" @click="${() => this.showPage('forecast')}">Forecast</button>
-        <button class="page-button ${this.currentPage === 'climate' ? 'active' : ''}" @click="${() => this.showPage('climate')}">Climate</button>
-        <button class="page-button ${this.currentPage === 'units' ? 'active' : ''}" @click="${() => this.showPage('units')}">Units</button>
-        <button class="page-button ${this.currentPage === 'alternate' ? 'active' : ''}" @click="${() => this.showPage('alternate')}">Alternate entities</button>
-      </div>
-
-      ${mainPage(this)}
-      ${forecastPage(this)}
-      ${climatePage(this)}
-      ${unitsPage(this)}
-      ${alternatePage(this)}
+      ${headerPanel(this)}
+      ${conditionsPanel(this)}
+      ${forecastPanel(this)}
+      ${windPanel(this)}
+      ${iconsPanel(this)}
+      ${colorsPanel(this)}
+      ${unitsPanel(this)}
+      ${locationPanel(this)}
+      ${sensorsPanel(this)}
     `;
   }
 }

@@ -425,8 +425,10 @@ test('editor choices render without Home Assistant components and update the con
       await editor.updateComplete;
       const root = editor.shadowRoot;
       const ids = ['forecast-type', 'chart-style', 'icon-style'];
-      // Pages are toggled by class; show them all to measure every select.
-      root.querySelectorAll('.page-container').forEach(p => p.classList.add('active'));
+      // Closed to begin with; open them all to measure every select.
+      const panels = [...root.querySelectorAll('details.panel')];
+      const closed = panels.every(panel => !panel.open);
+      panels.forEach(panel => { panel.open = true; });
       const shown = {};
       for (const id of ids) {
         const select = root.getElementById(id);
@@ -439,7 +441,14 @@ test('editor choices render without Home Assistant components and update the con
       chart.value = 'style1';
       chart.dispatchEvent(new Event('change'));
       const checkboxes = root.querySelectorAll('input.native-checkbox').length;
-      return { shown, last: changes.at(-1), first: changes[0], checkboxes };
+      // Home Assistant hands every change back; the panels stay as they were.
+      panels[0].open = false;
+      editor.setConfig(changes.at(-1));
+      await editor.updateComplete;
+      const open = [...root.querySelectorAll('details.panel')].map(panel => panel.open);
+      const form = root.getElementById('own-entities');
+      form.dispatchEvent(new CustomEvent('value-changed', { detail: { value: { entities: ['sensor.rain'] } } }));
+      return { shown, closed, open, last: changes.at(-2), own: changes.at(-1).entities, first: changes[0], checkboxes };
     });
     for (const [id, select] of Object.entries(result.shown)) assert.ok(select.width > 50, `${id} is visible`);
     assert.deepEqual(result.shown['icon-style'], { ...result.shown['icon-style'], value: 'style1', options: 3 });
@@ -447,6 +456,9 @@ test('editor choices render without Home Assistant components and update the con
     assert.equal(result.first.icon_style, 'style3');
     assert.equal(result.last.forecast.style, 'style1');
     assert.equal(result.checkboxes, 4);
+    assert.equal(result.closed, true);
+    assert.deepEqual(result.open, [false, ...Array(result.open.length - 1).fill(true)]);
+    assert.deepEqual(result.own, ['sensor.rain']);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });
@@ -703,7 +715,8 @@ test('Sections grid: the chart fills a fixed row count and keeps chart_height ot
 
     // The cells do not affect each other, so all of them settle at the same time.
     const configs = [{}, { title:'' }, { show_main:false }, { title:'', show_main:false, show_forecast_toggle:true },
-      { icon_position:'left', show_time:true, show_day:true, show_date:true }, { title:'', icon_position:'left', show_time:true, show_day:true, show_date:true, show_forecast_toggle:true }];
+      { icon_position:'left', show_time:true, show_day:true, show_date:true }, { title:'', icon_position:'left', show_time:true, show_day:true, show_date:true, show_forecast_toggle:true },
+      { entities:['sensor.a', 'sensor.b', 'sensor.c', 'sensor.d'] }];
     const [outsideGrid, ...measured] = await Promise.all([
       measure({}, 12, null),
       ...configs.map(config => Promise.all([measure(config), measure(config, 12), measure(config, 'min')])),
@@ -825,4 +838,56 @@ test('#79 icon on the left: the daily/hourly button does not trigger the card ac
     await page.locator('.current-temp').click();
     await page.waitForFunction(() => window.actions.length === 1);
   } finally { await page.close(); }
+});
+
+test('#69 own entities: laid out in columns, open more-info, and unrelated updates render nothing', async () => {
+  for (const { width, columns } of [{ width:600, columns:3 }, { width:360, columns:2 }, { width:200, columns:1 }]) {
+    const { page, errors } = await openIconLeftCard({ width, config:{
+      icon_position:'center', tap_action:{ action:'more-info' },
+      entities:['sensor.day', { entity:'sensor.week', name:'Rain this week' }, 'sensor.month', 'sensor.missing'],
+    } });
+    try {
+      const result = await page.evaluate(async () => {
+        const { card } = window;
+        const states = { ...card._hass.states };
+        for (const [id, state] of [['day', '2.5'], ['week', '14'], ['month', '1024.75']]) {
+          states[`sensor.${id}`] = { state, attributes:{ friendly_name:`Rain this ${id}`, unit_of_measurement:'mm' } };
+        }
+        const hass = { ...card._hass, states };
+        card.hass = hass;
+        await card.updateComplete;
+        const root = card.shadowRoot;
+        const buttons = [...root.querySelectorAll('.own-entity')];
+        const rect = (el) => el.getBoundingClientRect();
+        const layout = {
+          columns: new Set(buttons.map(button => Math.round(rect(button).left))).size,
+          inside: buttons.every(button => rect(button.querySelector('.own-value')).right <= rect(button).right + 0.5 && rect(button).right <= innerWidth - 15),
+          // Short enough names are shown in full.
+          cut: buttons.filter(button => { const name = button.querySelector('.own-name'); return name.scrollHeight > name.clientHeight + 1; }).length,
+          values: buttons.map(button => button.querySelector('.own-value').textContent.trim()),
+          belowAttributes: rect(buttons[0]).top >= rect(root.querySelector('.attributes')).bottom - 0.5,
+          aboveChart: rect(buttons.at(-1)).bottom <= rect(root.querySelector('.chart-container')).top + 0.5,
+        };
+        const opened = [];
+        card.addEventListener('hass-more-info', event => opened.push(event.detail.entityId));
+        buttons[1].click();
+        let renders = 0;
+        const update = card.performUpdate;
+        card.performUpdate = function () { renders += 1; return update.call(this); };
+        card.hass = { ...hass, states:{ ...states, 'light.kitchen':{ state:'on', attributes:{} } } };
+        await new Promise(resolve => setTimeout(resolve, 50));
+        const idle = renders;
+        card.hass = { ...hass, states:{ ...states, 'sensor.day':{ state:'3', attributes:{ friendly_name:'Rain day', unit_of_measurement:'mm' } } } };
+        await new Promise(resolve => setTimeout(resolve, 50));
+        return { layout, opened, idle, renders, updated:buttons[0].querySelector('.own-value').textContent.trim(), actions:window.actions };
+      });
+      assert.deepEqual(result.layout, { columns, inside:true, cut:0, values:['2.5 mm', '14 mm', '1024.75 mm', '--'], belowAttributes:true, aboveChart:true }, `${width}px`);
+      assert.deepEqual(result.opened, ['sensor.week']);
+      assert.deepEqual(result.actions, []);
+      assert.equal(result.idle, 0);
+      assert.ok(result.renders > 0);
+      assert.equal(result.updated, '3 mm');
+      assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+  }
 });

@@ -2,6 +2,7 @@
 // Home Assistant asks for it before the card has rendered.
 import { DEFAULTS, FORECAST_DEFAULTS, isIconLeft } from './defaults.js';
 import { getExtraRows } from './sections/extra-rows.js';
+import { getOwnEntities } from './sections/own-entities.js';
 
 // The Sections grid: rows of 56px with 8px between them.
 const GRID_ROW_HEIGHT = 56;
@@ -61,6 +62,9 @@ function heightWithoutChart(config) {
       );
       height += lines * 29 + 6;
     }
+    // At least two fit side by side, except on a very narrow card.
+    const ownRows = Math.ceil(getOwnEntities(config).length / 2);
+    if (ownRows) height += ownRows * 28 + 6;
   }
 
   if (config.show_forecast !== false) {

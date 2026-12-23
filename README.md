@@ -169,6 +169,7 @@ units:
 | last_changed_source   | string  | 'changed'                | Which timestamp `show_last_changed` shows: 'changed' (the condition changed), 'updated' (the condition or any attribute changed), 'reported' (Home Assistant last received a value, HA 2024.3+). |
 | show_forecast_toggle  | boolean | false                    | Show or hide the Daily/Hourly toggle button in the top-right corner.                               |
 | use_12hour_format     | boolean | false                    | Display time in 12-hour format (AM/PM) instead of 24-hour format.                                  |
+| entities              | list    | none                     | Your own entities under the current conditions, e.g. rain totals. See [Your Own Entities](#your-own-entities). |
 | icons                 | string  | none                     | Path to the location of custom icons in svg format, for example `/local/weather-icons/`. Takes priority over the bundled animated icons. |
 | animated_icons        | boolean | true                     | Use the animated icons bundled with the card (no network needed). `false` uses MDI icons.          |
 | icon_style            | string  | 'style1'                 | Animated icon set: 'style1' (filled) and 'style2' (outline) by Bas Milius, 'style3' by amCharts. |
@@ -435,6 +436,24 @@ forecast:
   # wind_warning: [5, 7]  # custom levels [warning, danger]
 ```
 
+### Your Own Entities
+`entities` shows any entity under the current conditions, such as the rain totals of a weather station. Each one has its icon, name and value, and opens its details on a click. An entry is an entity id, or an object with more options:
+```yaml
+type: custom:weather-chart-card-ha
+entity: weather.my_home
+entities:
+  - sensor.rain_today
+  - entity: sensor.rain_week
+    name: This week            # '' hides the name
+    icon: mdi:weather-pouring
+    unit: mm
+    decimals: 1
+  - entity: sensor.weather_station
+    attribute: rain_intensity  # an attribute instead of the state
+    unit: mm/h
+```
+Without `unit` and `decimals`, the value is formatted as elsewhere in Home Assistant. An unavailable entity shows `--`. The editor picks the entities; the other options are set in YAML and kept when you change the list. `show_main: false` hides them too.
+
 ### Extra Rows (per-day values from a sensor)
 Weather integrations don't provide everything you may want per day — e.g. sunshine hours or a PV yield forecast.
 `extra_rows` shows such values under the forecast, one row per entry, matched to the forecast days by calendar date.
@@ -529,6 +548,8 @@ Example:
 ![130360372-76d70c42-986c-46e3-b9b5-810f0317f94f](https://github.com/mlamberts78/weather-chart-card-ha/assets/93537082/d3ee55a2-e64f-4354-b36d-9faf6ea37361)
 
 ---
+
+> **Going away:** the `icons`, `icons2` and `icons3` folders in the release zip will be removed in the release after 1.12.0. The card does not use them, as its icons are inside the `.js` file. If your `icons` option points at one of these folders, use `icon_style` instead, or copy the folder to your own path, for example `/config/www/weather-icons/`.
 
 ## 🐛 Troubleshooting
 

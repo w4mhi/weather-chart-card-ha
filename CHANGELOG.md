@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `entities`: your own entities under the current conditions, such as daily, weekly and monthly rain totals. Each has an icon, name and value, and opens its details on a click. Name, icon, unit, decimals and attribute can be set in YAML (#69).
+
+### Changed
+- The editor's settings are grouped in collapsible panels: header, current conditions, forecast chart, wind, icons, temperature colors, units, language and location, and alternative sensors. They replace the tabs and the long list above them.
+- The card does nothing when Home Assistant reports a change in an entity it does not use. This saves work on wall tablets and other slow devices.
+- The alternative sensors in the editor show a description instead of their option name.
+
+### Deprecated
+- The separate `icons`, `icons2` and `icons3` folders in the release zip will be removed in the release after this one. The card does not use them, as its icons are inside the `.js` file. If your `icons` option points at one of them, use `icon_style` instead, or copy the folder to your own path.
+
 ## 1.11.0
 
 ### Added

@@ -94,6 +94,56 @@ export function cardStyles(config, fillsCell = false) {
       margin-bottom: 6px;
   	  font-weight: 300;
     }
+    .own-entities {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+      column-gap: 16px;
+      margin-bottom: 6px;
+    }
+    .own-entity {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      height: 28px;
+      padding: 0;
+      border: none;
+      background: none;
+      color: inherit;
+      font: inherit;
+      font-weight: 300;
+      text-align: start;
+      cursor: pointer;
+    }
+    .own-entity:focus-visible {
+      outline: 2px solid var(--primary-color);
+    }
+    .own-entity ha-icon,
+    .own-entity ha-state-icon {
+      flex: none;
+      --mdc-icon-size: 18px;
+      color: var(--paper-item-icon-color);
+    }
+    /* A long name wraps, and stops at two lines: names like "Rain this week"
+       and "Rain this month" differ only at the end. The value keeps its room. */
+    .own-name {
+      min-width: 0;
+      font-size: 12px;
+      line-height: 14px;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      color: var(--secondary-text-color);
+    }
+    .own-value {
+      flex: none;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .chart-container {
       position: relative;
       height: ${config.forecast.chart_height}px;
