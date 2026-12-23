@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.0
 
 ### Added
 - `icon_position: left`: the main icon on the left and the temperature and condition in the center, below any title. The icon is 100px unless `main_icon_size` is set. Without a title (`title: ''`) this also makes a compact header, with no empty band under it. The default, `center`, is unchanged (#76, #79).
@@ -9,15 +9,11 @@
 ### Changed
 - The card reports its real size to Masonry dashboards instead of always 4, so cards there may move to another column.
 
-### Fixed
-- Custom sensors (`temp`, `feels_like`, `dew_point`, `press`, `windspeed`, `wind_gust_speed`) were read in the weather entity's unit, so a 5 m/s wind sensor could show as 5 km/h. They are now converted from their own unit.
-
-## 1.11.0
-
 ### Removed
 - The card version is no longer shown on the card. It is printed once in the browser console instead. `show_version` is gone; a config that still has it keeps working.
 
 ### Fixed
+- Custom sensors (`temp`, `feels_like`, `dew_point`, `press`, `windspeed`, `wind_gust_speed`) were read in the weather entity's unit, so a 5 m/s wind sensor could show as 5 km/h. They are now converted from their own unit.
 - Wind speed in `ft/s` was shown unconverted under the target unit's label, and skewed the Beaufort force.
 - Missing values sent as `null` were shown as real ones: wind as 0, a forecast high as 0°, the current temperature as `NaN`. They are now left out, a gap in the chart, or `--` for the current temperature.
 - Without a usable `sun.sun`, the current condition always had its daytime icon. Day or night is now calculated for the home location.
