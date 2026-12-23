@@ -6,6 +6,7 @@ globalThis.window = globalThis;
 const { default: WeatherChartCard } = await import('../src/main.js');
 const { DEFAULTS, FORECAST_DEFAULTS, configValue } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
+const { fillsGridCell } = await import('../src/size.js');
 const { renderAttributes, renderSun } = await import('../src/sections/attributes.js');
 const { currentCondition, renderMain, roundTemperature } = await import('../src/sections/header.js');
 const { getWeatherIcon, renderForecastConditionIcons } = await import('../src/sections/icons.js');
@@ -942,4 +943,35 @@ test('without a usable sensor unit the weather entity\'s unit applies', () => {
   }
   // An unavailable sensor falls back to the entity's value, so to its unit too.
   assert.match(sensorCardText({ windspeed: ['unavailable', 'mph'] }), / 36 km\/h 72 km\/h$/);
+});
+
+test('grid options: full width, auto rows, and a minimum that follows the visible parts', () => {
+  const minRows = (config) => makeCard(config).getGridOptions().min_rows;
+  assert.deepEqual(makeCard().getGridOptions(), { columns: 12, rows: 'auto', min_columns: 6, min_rows: 7 });
+  assert.equal(minRows({ title: '', show_main: false }), 4);
+  assert.equal(minRows({ title: '', show_forecast: false }), 5);
+  assert.ok(minRows({ show_attributes: false }) < minRows({}));
+  assert.ok(minRows({ main_icon_size: 400, title: '' }) > minRows({ title: '' }));
+  // The chart gives way in a fixed cell, so its configured height does not raise the minimum.
+  assert.equal(minRows({ forecast: { chart_height: 600 } }), minRows({}));
+  // Values a hand-written config or the editor can leave behind.
+  assert.equal(minRows({ main_icon_size: '', icons_size: 'x', forecast: { chart_height: null } }), minRows({}));
+});
+
+test('card size follows the visible parts and the chart height', () => {
+  const size = (config) => makeCard(config).getCardSize();
+  assert.equal(size({}), 11); // about 513px, in units of 50px
+  assert.equal(size({ title: '', show_main: false }), 6);
+  assert.equal(size({ forecast: { chart_height: 380 } }), size({}) + 4);
+});
+
+test('only a fixed row count in a Sections grid makes the card fill its cell', () => {
+  const fills = (config, layout = 'grid') => fillsGridCell(makeCard(config).config, layout);
+  assert.equal(fills({ grid_options: { rows: 8 } }), true);
+  assert.equal(fills({ layout_options: { grid_rows: 8 } }), true);
+  assert.equal(fills({}), false);
+  assert.equal(fills({ grid_options: { rows: 'auto' } }), false);
+  // Home Assistant ignores layout_options once grid_options exists.
+  assert.equal(fills({ grid_options: { columns: 6 }, layout_options: { grid_rows: 8 } }), false);
+  assert.equal(fills({ grid_options: { rows: 8 } }, null), false);
 });

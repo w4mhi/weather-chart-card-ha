@@ -641,3 +641,84 @@ test('#77 the gradient follows the card background', async () => {
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });
+
+test('Sections grid: the chart fills a fixed row count and keeps chart_height otherwise', async () => {
+  const page = await browser.newPage({ viewport: { width: 600, height: 1200 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:'<!doctype html><html><meta charset="utf-8"></html>' }));
+    await page.goto('http://sections.test/');
+    await page.evaluate(() => {
+      // Like Home Assistant's: the header is in the shadow root, above the slot.
+      customElements.define('ha-card', class extends HTMLElement {
+        static observedAttributes = ['header'];
+        attributeChangedCallback() {
+          const header = this.getAttribute('header');
+          const root = this.shadowRoot || this.attachShadow({ mode:'open' });
+          root.innerHTML = `<style>:host{display:block;box-sizing:border-box;border:1px solid #ccc}h1{font:400 24px/48px sans-serif;padding:12px 16px 16px;margin:0}</style>${header ? `<h1>${header}</h1>` : ''}<slot></slot>`;
+        }
+      });
+    });
+    await page.addScriptTag({ content:bundle });
+    // The cell as hui-grid-section and hui-card build it: 56px rows, 8px gaps.
+    const measure = (config, rows, layout = 'grid') => page.evaluate(async ({ config, rows, layout }) => {
+      const daily = Array.from({ length:7 }, (_, i) => ({
+        datetime: new Date(Date.UTC(2026, 5, 21 + i, 12)).toISOString(),
+        temperature: 24 + i, templow: 14 + i, condition:'sunny', precipitation: 1, wind_speed: 12, wind_bearing: 120,
+      }));
+      const card = document.createElement('weather-chart-card-ha');
+      card.setConfig({ entity:'weather.home', animated_icons:false, ...config, ...(rows ? { grid_options:{ rows } } : {}), forecast:{ disable_animation:true, ...config.forecast } });
+      const minRows = card.getGridOptions().min_rows;
+      card.hass = {
+        language:'en', config:{ time_zone:'UTC', latitude:51, longitude:0, unit_system:{ temperature:'°C', length:'km' } },
+        states:{ 'weather.home':{ state:'sunny', last_changed:'2026-06-21T11:00:00Z', attributes:{ temperature:20, humidity:50, pressure:1010, wind_speed:12, wind_bearing:120, wind_speed_unit:'km/h', temperature_unit:'°C', supported_features:3 } } },
+        connection:{ subscribeMessage(callback) { setTimeout(() => callback({ forecast:daily }), 0); return Promise.resolve(() => {}); } },
+      };
+      card.layout = layout;
+      const cell = document.createElement('div');
+      const applied = rows === 'min' ? minRows : rows;
+      if (rows === 'min') card.setConfig({ ...card.config, grid_options:{ rows:minRows } });
+      if (typeof applied === 'number') cell.style.height = `${applied * 64 - 8}px`;
+      cell.append(card);
+      document.body.append(cell);
+      let draws = 0;
+      const draw = card.drawChart;
+      card.drawChart = function (...args) { draws += 1; return draw.apply(this, args); };
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const settled = draws;
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const box = selector => card.shadowRoot.querySelector(selector).getBoundingClientRect();
+      const content = card.shadowRoot.querySelector('.card');
+      return {
+        cell: cell.getBoundingClientRect().height, card: box('ha-card').height,
+        chart: box('.chart-container').height, canvas: box('canvas').height,
+        overflow: content.lastElementChild.getBoundingClientRect().bottom - box('ha-card').bottom,
+        looping: draws !== settled,
+      };
+    }, { config, rows, layout });
+
+    // The cells do not affect each other, so all of them settle at the same time.
+    const configs = [{}, { title:'' }, { show_main:false }, { title:'', show_main:false, show_forecast_toggle:true }];
+    const [outsideGrid, ...measured] = await Promise.all([
+      measure({}, 12, null),
+      ...configs.map(config => Promise.all([measure(config), measure(config, 12), measure(config, 'min')])),
+    ]);
+    for (const [index, [auto, tall, short]] of measured.entries()) {
+      const name = JSON.stringify(configs[index]);
+      assert.equal(auto.chart, 180, name);
+      assert.equal(tall.card, tall.cell, name);
+      assert.ok(tall.chart > 250, `${name}: ${tall.chart}`);
+      assert.equal(short.card, short.cell, name);
+      assert.ok(short.chart >= 100, `${name}: ${short.chart}`);
+      for (const result of [auto, tall, short]) {
+        assert.ok(result.overflow <= 0, `${name}: content ends ${result.overflow}px below the card`);
+        assert.ok(Math.abs(result.canvas - result.chart) <= 1, name);
+        assert.equal(result.looping, false, name);
+      }
+    }
+    // The same option outside a Sections grid changes nothing.
+    assert.equal(outsideGrid.chart, 180);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});

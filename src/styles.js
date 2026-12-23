@@ -1,7 +1,8 @@
 // Stylesheet of the card. Sizes and spacing follow the card's config.
 import { html } from 'lit';
+import { MIN_FILL_CHART_HEIGHT } from './size.js';
 
-export function cardStyles(config) {
+export function cardStyles(config, fillsCell = false) {
   return html`
   <style>
     ha-card {
@@ -257,6 +258,40 @@ export function cardStyles(config) {
       outline: 2px solid var(--primary-color);
       outline-offset: 2px;
     }
+    ${fillsCell ? fillCellStyles() : ''}
   </style>
+  `;
+}
+
+function fillCellStyles() {
+  return `
+    /* A fixed number of rows in a Sections view: the chart takes the height
+       the other parts leave. Its flex basis is 0, so the canvas inside
+       cannot push the container and start a resize loop. */
+    :host {
+      display: block;
+      height: 100%;
+    }
+    ha-card {
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      height: 100%;
+    }
+    .card {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      min-height: 0;
+      box-sizing: border-box;
+    }
+    .card > * {
+      flex-shrink: 0;
+    }
+    .card > .chart-container {
+      flex: 1 1 0;
+      height: auto;
+      min-height: ${MIN_FILL_CHART_HEIGHT}px;
+    }
   `;
 }

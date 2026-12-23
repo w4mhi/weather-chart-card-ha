@@ -48,6 +48,7 @@ import { renderMain } from './sections/header.js';
 import { renderForecastConditionIcons } from './sections/icons.js';
 import { renderLastUpdated } from './sections/last-changed.js';
 import { renderWind } from './sections/wind.js';
+import { cardSize, fillsGridCell, gridOptions } from './size.js';
 import { cardStyles } from './styles.js';
 import { GestureDetector, hasAction } from './actions.js';
 import {LitElement, html, nothing} from 'lit';
@@ -103,7 +104,9 @@ static getStubConfig(hass, unusedEntities, allEntities) {
       windDirection: {type: Number},
       forecastChart: {type: Object},
       forecastItems: {type: Number},
-      forecasts: { type: Array }
+      forecasts: { type: Array },
+      // Set by Home Assistant: 'grid' in a Sections view.
+      layout: {}
     };
   }
 
@@ -656,7 +659,11 @@ getLocaleArray(key) {
 }
 
   getCardSize() {
-    return 4;
+    return cardSize(this.config);
+  }
+
+  getGridOptions() {
+    return gridOptions(this.config);
   }
 
   getUnit(unit) {
@@ -939,7 +946,7 @@ updateChart({ forecasts, forecastChart } = this) {
       `;
     }
     return html`
-      ${cardStyles(config)}
+      ${cardStyles(config, fillsGridCell(config, this.layout))}
 
       <ha-card header="${config.title}">
         <div class="card">

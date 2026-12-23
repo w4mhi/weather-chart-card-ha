@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- Sizing for Sections dashboards. The card takes the full section width and an automatic height; with a fixed number of rows (the card's Layout tab), the chart grows or shrinks to fill it. The smallest number of rows follows the parts that are shown.
+
+### Changed
+- The card reports its real size to Masonry dashboards instead of always 4, so cards there may move to another column.
+
 ### Fixed
 - Custom sensors (`temp`, `feels_like`, `dew_point`, `press`, `windspeed`, `wind_gust_speed`) were read in the weather entity's unit, so a 5 m/s wind sensor could show as 5 km/h. They are now converted from their own unit.
 

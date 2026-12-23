@@ -205,7 +205,7 @@ units:
 | gradient_preset                | string  | temperate                | Range for 'climate_preset' (and the 'adaptive' fallback): 'temperate', 'continental', 'subarctic', 'polar', 'hot_arid'. |
 | chart_datetime_color           | string  | primary-text-color       | Chart day or hour color                                                                            |
 | chart_text_color               | string  | none                     | Chart text color                                                                                   |
-| chart_height                   | number  | 180                      | Adjust the forecast chart height                                                                   |
+| chart_height                   | number  | 180                      | Adjust the forecast chart height. Not used with a fixed number of rows in a [Sections dashboard](#sections-dashboards). |
 | condition_icons                | boolean | true                     | Show or hide forecast condition icons.                                                             |
 | show_wind_forecast             | boolean | true                     | Show or hide wind forecast on the card.                                                            |
 | show_wind_direction            | boolean | true                     | Name the wind direction (where it comes from, e.g. NNW) under each forecast arrow.                 |
@@ -293,6 +293,17 @@ show_main: false
 type: custom:weather-chart-card-ha
 entity: weather.my_home
 show_forecast: false
+```
+
+### Sections Dashboards
+In a Sections view the card takes the full section width and as much height as it needs. Choose a number of rows in the card's **Layout** tab, or in YAML, and the chart grows or shrinks to fill them; `chart_height` then has no effect.
+
+```yaml
+type: custom:weather-chart-card-ha
+entity: weather.my_home
+grid_options:
+  columns: 12
+  rows: 8
 ```
 
 ### Chart Only (Minimal View)

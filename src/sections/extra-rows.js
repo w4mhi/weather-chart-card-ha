@@ -1,7 +1,7 @@
 // Extra rows of per-day values under the forecast.
 import { html } from 'lit';
 
-function getExtraRows(config) {
+export function getExtraRows(config) {
   const rows = config.forecast.extra_rows;
   return Array.isArray(rows) ? rows.filter((row) => row && row.entity) : [];
 }
