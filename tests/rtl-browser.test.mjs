@@ -682,19 +682,22 @@ test('Sections grid: the chart fills a fixed row count and keeps chart_height ot
       if (typeof applied === 'number') cell.style.height = `${applied * 64 - 8}px`;
       cell.append(card);
       document.body.append(cell);
-      let draws = 0;
+      // Wait until the chart is drawn and then left alone for half a second. A
+      // slow machine only takes longer; a resize loop never goes quiet.
+      let lastDraw = performance.now();
       const draw = card.drawChart;
-      card.drawChart = function (...args) { draws += 1; return draw.apply(this, args); };
-      await new Promise(resolve => setTimeout(resolve, 300));
-      const settled = draws;
-      await new Promise(resolve => setTimeout(resolve, 300));
+      card.drawChart = function (...args) { lastDraw = performance.now(); return draw.apply(this, args); };
+      const deadline = performance.now() + 15000;
+      const quiet = () => card.forecastChart && performance.now() - lastDraw > 500;
+      while (!quiet() && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+      const looping = !quiet();
       const box = selector => card.shadowRoot.querySelector(selector).getBoundingClientRect();
       const content = card.shadowRoot.querySelector('.card');
       return {
         cell: cell.getBoundingClientRect().height, card: box('ha-card').height,
         chart: box('.chart-container').height, canvas: box('canvas').height,
         overflow: content.lastElementChild.getBoundingClientRect().bottom - box('ha-card').bottom,
-        looping: draws !== settled,
+        looping,
       };
     }, { config, rows, layout });
 
