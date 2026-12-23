@@ -4,7 +4,7 @@ import { test } from 'node:test';
 // main.js registers itself on `window`; Lit's Node build shims the DOM classes.
 globalThis.window = globalThis;
 const { default: WeatherChartCard } = await import('../src/main.js');
-const { DEFAULTS, FORECAST_DEFAULTS, configValue } = await import('../src/defaults.js');
+const { DEFAULTS, FORECAST_DEFAULTS, configValue, withIconPosition } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
 const { fillsGridCell } = await import('../src/size.js');
 const { renderAttributes, renderSun } = await import('../src/sections/attributes.js');
@@ -94,6 +94,22 @@ test('#5 #13 the stub and the card share one set of defaults', () => {
   assert.equal(configValue({}, 'animated_icons'), true);
   assert.equal(configValue({ forecast: {} }, 'forecast.show_wind_forecast'), true);
   assert.equal(configValue({ forecast: { round_temp: true } }, 'forecast.round_temp'), true);
+});
+
+test('#79 icon on the left: 100px unless a size is set', () => {
+  const size = (config) => makeCard(config).config.main_icon_size;
+  assert.equal(size({}), 150);
+  assert.equal(size({ icon_position: 'left' }), 100);
+  assert.equal(size({ icon_position: 'left', main_icon_size: '' }), 100);
+  assert.equal(size({ icon_position: 'left', main_icon_size: 150 }), 150);
+  assert.equal(size({ icon_position: 'unknown' }), 150);
+  // The editor shows the size the card uses.
+  assert.equal(configValue({ icon_position: 'left' }, 'main_icon_size'), 100);
+  assert.equal(configValue({}, 'main_icon_size'), 150);
+  // Moving the icon drops a stored default size (the card picker writes one), not a chosen one.
+  assert.deepEqual(withIconPosition({ main_icon_size: 150 }, 'left'), { icon_position: 'left' });
+  assert.deepEqual(withIconPosition({ main_icon_size: 90 }, 'left'), { icon_position: 'left', main_icon_size: 90 });
+  assert.deepEqual(withIconPosition({ icon_position: 'left', main_icon_size: 100 }, 'center'), { icon_position: 'center' });
 });
 
 test('#7 Norwegian resolves through both nb and no', () => {

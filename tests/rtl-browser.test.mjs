@@ -699,7 +699,8 @@ test('Sections grid: the chart fills a fixed row count and keeps chart_height ot
     }, { config, rows, layout });
 
     // The cells do not affect each other, so all of them settle at the same time.
-    const configs = [{}, { title:'' }, { show_main:false }, { title:'', show_main:false, show_forecast_toggle:true }];
+    const configs = [{}, { title:'' }, { show_main:false }, { title:'', show_main:false, show_forecast_toggle:true },
+      { icon_position:'left', show_time:true, show_day:true, show_date:true }, { title:'', icon_position:'left', show_time:true, show_day:true, show_date:true, show_forecast_toggle:true }];
     const [outsideGrid, ...measured] = await Promise.all([
       measure({}, 12, null),
       ...configs.map(config => Promise.all([measure(config), measure(config, 12), measure(config, 'min')])),
@@ -720,5 +721,105 @@ test('Sections grid: the chart fills a fixed row count and keeps chart_height ot
     // The same option outside a Sections grid changes nothing.
     assert.equal(outsideGrid.chart, 180);
     assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+async function openIconLeftCard({ config = {}, width = 500, direction = 'ltr', condition = 'partlycloudy' }) {
+  const page = await browser.newPage({ viewport: { width, height: 844 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:`<!doctype html><html dir="${direction}" style="--direction:${direction}"><meta charset="utf-8"><style>body{margin:0;font-family:Arial}</style></html>` }));
+  await page.goto('http://icon-left.test/');
+  await page.evaluate(() => customElements.define('ha-card', class extends HTMLElement {
+    static observedAttributes = ['header'];
+    attributeChangedCallback() {
+      const header = this.getAttribute('header');
+      const root = this.shadowRoot || this.attachShadow({ mode:'open' });
+      root.innerHTML = `<style>:host{display:block}h1{font:400 24px/48px Arial;padding:12px 16px 16px;margin:0}</style>${header ? `<h1><span>${header}</span></h1>` : ''}<slot></slot>`;
+    }
+  }));
+  await page.addScriptTag({ content:bundle });
+  await page.evaluate(({ config, direction, condition }) => {
+    const forecast = Array.from({ length:5 }, (_, i) => ({ datetime:new Date(Date.UTC(2026, 5, 22 + i, 12)).toISOString(), temperature:24, templow:14, condition:'sunny' }));
+    const card = document.createElement('weather-chart-card-ha');
+    card.setConfig({ entity:'weather.home', title:'', icon_position:'left', show_time:true, show_day:true, show_date:true, ...config, forecast:{ disable_animation:true } });
+    card.hass = {
+      language:direction === 'rtl' ? 'he' : 'en', config:{ time_zone:'UTC', unit_system:{ temperature:'°C', length:'km' } },
+      states:{ 'weather.home':{ state:condition, last_changed:'2026-06-22T11:00:00Z', attributes:{
+        temperature:-21.5, temperature_unit:'°C', apparent_temperature:-25, humidity:50, supported_features:3,
+        description:'Light snow in the morning, then long sunny spells until the evening',
+      } } },
+      connection:{ subscribeMessage(callback) { setTimeout(() => callback({ forecast }), 0); return Promise.resolve(() => {}); } },
+    };
+    window.actions = [];
+    card.addEventListener('hass-action', event => window.actions.push(event.detail.action));
+    document.body.append(card);
+    window.card = card;
+  }, { config, direction, condition });
+  await page.waitForFunction(() => window.card.forecastChart
+    && [...window.card.shadowRoot.querySelectorAll('img')].every(img => img.complete)
+    && window.card.shadowRoot.querySelector('#digital-clock')?.textContent !== '');
+  return { page, errors };
+}
+
+for (const { name, icon = 100, ...options } of [
+  { name:'without a title' },
+  { name:'with a title', config:{ title:'Weather' } },
+  { name:'without the clock', config:{ show_time:false } },
+  { name:'every line and the button', width:370, config:{ show_feels_like:true, show_description:true, show_forecast_toggle:true } },
+  { name:'every line, with a title', width:370, config:{ title:'Weather', show_feels_like:true, show_description:true, show_forecast_toggle:true } },
+  { name:'narrow, 12-hour clock with seconds', width:300, config:{ use_12hour_format:true, show_time_seconds:true } },
+  { name:'right-to-left', direction:'rtl' },
+  { name:'chosen size', icon:150, config:{ main_icon_size:150 } },
+]) {
+  test('#79 icon on the left: ' + name, async () => {
+    const { page, errors } = await openIconLeftCard(options);
+    try {
+      const m = await page.evaluate(() => {
+        const root = window.card.shadowRoot;
+        const rect = (target) => { const { left, right, top, bottom, width } = target.getBoundingClientRect(); return { left, right, top, bottom, width }; };
+        const box = (selector) => root.querySelector(selector) && rect(root.querySelector(selector));
+        // Reach of the text itself, not of its box.
+        const text = (selector) => {
+          const range = document.createRange();
+          range.selectNodeContents(root.querySelector(selector));
+          return rect(range);
+        };
+        const title = root.querySelector('ha-card').shadowRoot.querySelector('h1');
+        return { main:box('.main'), image:box('.weather-icon img'), info:text('.temp-info'), clock:box('.current-time') && text('.current-time'), attributes:box('.attributes'), title:title && rect(title) };
+      });
+      // A crowded row takes room from the icon, down to about a quarter of the card.
+      if (options.width) assert.ok(m.image.width >= 70 && m.image.width <= icon, `icon is ${m.image.width}px`);
+      else assert.equal(m.image.width, icon);
+      const rtl = options.direction === 'rtl';
+      const width = options.width || 500;
+      const order = [m.image, m.info, m.clock].filter(Boolean);
+      if (rtl) order.reverse();
+      for (let i = 1; i < order.length; i++) {
+        assert.ok(order[i].left >= order[i - 1].right - 0.5, `part ${i} starts at ${order[i].left}, the one before ends at ${order[i - 1].right}`);
+      }
+      assert.ok(order[0].left >= 0 && order.at(-1).right <= width, 'inside the card');
+      if (width === 500) {
+        const offCentre = Math.abs((m.info.left + m.info.right) / 2 - width / 2);
+        assert.ok(offCentre <= (icon === 150 ? 20 : 2), `temperature is ${offCentre}px off centre`);
+      }
+      // The clock stays level with the title, where the default layout has it.
+      if (m.clock) assert.ok(Math.abs(m.clock.top - 24) <= 4, `clock starts at ${m.clock.top}`);
+      if (m.title) assert.ok(m.image.top >= m.title.bottom - 0.5, 'icon below the title');
+      const lowest = Math.max(...[m.image, m.info, m.clock].filter(Boolean).map(part => part.bottom));
+      assert.ok(m.attributes.top >= lowest - 0.5, `attributes start at ${m.attributes.top}, the header ends at ${lowest}`);
+      assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+  });
+}
+
+test('#79 icon on the left: the daily/hourly button does not trigger the card actions', async () => {
+  const { page } = await openIconLeftCard({ config:{ show_forecast_toggle:true, tap_action:{ action:'more-info' }, hold_action:{ action:'more-info' } } });
+  try {
+    await page.locator('.forecast-toggle').click();
+    await page.waitForTimeout(400); // past the double-tap window
+    assert.deepEqual(await page.evaluate(() => [window.card.config.forecast.type, window.actions]), ['hourly', []]);
+    await page.locator('.current-temp').click();
+    await page.waitForFunction(() => window.actions.length === 1);
   } finally { await page.close(); }
 });

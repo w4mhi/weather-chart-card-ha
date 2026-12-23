@@ -69,6 +69,7 @@ export const DEFAULTS = {
   autoscroll: false,
   animated_icons: true,
   icon_style: 'style1',
+  icon_position: 'center',
   icons_size: 30,
   main_icon_size: 150,
   current_temp_size: 35,
@@ -77,6 +78,33 @@ export const DEFAULTS = {
   forecast: FORECAST_DEFAULTS,
   units: UNITS_DEFAULTS,
 };
+
+// On the left the icon takes room of its own, so it starts smaller.
+const LEFT_MAIN_ICON_SIZE = 100;
+
+/** Whether the main icon is on the left. Any unknown value means the centre. */
+export function isIconLeft(config) {
+  return config.icon_position === 'left';
+}
+
+/** Main icon size, in pixels, of a config that does not set one. */
+export function defaultMainIconSize(config) {
+  return isIconLeft(config) ? LEFT_MAIN_ICON_SIZE : DEFAULTS.main_icon_size;
+}
+
+/**
+ * The config with another icon position. The card picker writes every default
+ * into a new card, so a stored size equal to the old position's default is
+ * dropped to let the new position use its own; any other size is kept.
+ */
+export function withIconPosition(config, position) {
+  const newConfig = { ...config, icon_position: position };
+  if (isIconLeft(config) !== isIconLeft(newConfig)
+    && Number(config.main_icon_size) === defaultMainIconSize(config)) {
+    delete newConfig.main_icon_size;
+  }
+  return newConfig;
+}
 
 /**
  * Value of a dotted option path (`'forecast.round_temp'`) from a config,
@@ -88,5 +116,8 @@ export function configValue(config, path) {
     source
   );
   const value = read(config);
-  return value === undefined || value === null || value === '' ? read(DEFAULTS) : value;
+  if (value !== undefined && value !== null && value !== '') {
+    return value;
+  }
+  return path === 'main_icon_size' ? defaultMainIconSize(config) : read(DEFAULTS);
 }

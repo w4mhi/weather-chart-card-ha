@@ -172,8 +172,9 @@ units:
 | icons                 | string  | none                     | Path to the location of custom icons in svg format, for example `/local/weather-icons/`. Takes priority over the bundled animated icons. |
 | animated_icons        | boolean | true                     | Use the animated icons bundled with the card (no network needed). `false` uses MDI icons.          |
 | icon_style            | string  | 'style1'                 | Animated icon set: 'style1' (filled) and 'style2' (outline) by Bas Milius, 'style3' by amCharts. |
+| icon_position         | string  | 'center'                 | Main weather icon: 'center', or 'left' to swap it with the temperature and condition. On the left it sits below the title, and shrinks when a narrow card has no room for it. |
 | icons_size            | number  | 30                       | The size of the animated or custom icons in pixels.                                                |
-| main_icon_size        | number  | 150                      | Size of main current weather icon in pixels.                                                       |
+| main_icon_size        | number  | 150                      | Size of main current weather icon in pixels. With `icon_position: left` the default is 100.        |
 | current_temp_size     | number  | 35                       | The size of the current temperature in pixels.                                                     |
 | time_size             | number  | 26                       | The size of the current time in pixels.                                                            |
 | day_date_size         | number  | 15                       | The size of the current day and date in pixels.                                                    |
@@ -492,6 +493,18 @@ forecast:
   night_shading: true             # bands from sunset to sunrise
   show_probability_line: true     # rain chance over the rainfall bars
   fill_temperature_range: true    # daily view: shade between high and low
+```
+
+### Icon on the Left
+Swap the main weather icon with the temperature and condition:
+```yaml
+type: custom:weather-chart-card-ha
+entity: weather.my_home
+title: ''
+icon_position: left
+show_time: true
+show_day: true
+show_date: true
 ```
 
 ### Custom Icon Sizes

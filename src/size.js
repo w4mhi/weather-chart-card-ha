@@ -1,6 +1,6 @@
 // Size the card reports to Home Assistant, estimated from the config alone:
 // Home Assistant asks for it before the card has rendered.
-import { DEFAULTS, FORECAST_DEFAULTS } from './defaults.js';
+import { DEFAULTS, FORECAST_DEFAULTS, isIconLeft } from './defaults.js';
 import { getExtraRows } from './sections/extra-rows.js';
 
 // The Sections grid: rows of 56px with 8px between them.
@@ -79,6 +79,16 @@ function mainHeight(config) {
     + (config.show_current_condition !== false ? 26 : 0)
     + (config.show_feels_like ? 21 : 0)
     + (config.show_description ? 21 : 0);
+  if (isIconLeft(config)) {
+    // One row, as tall as the tallest of the text, the icon and the clock. The
+    // clock starts 8px down, or beside the title, 52px above the row.
+    const dateLines = config.show_time ? count(config.show_day, config.show_date) : 0;
+    const clock = (config.title ? -52 : 8)
+      + (config.show_time ? size('time_size') * 1.2 : 0)
+      + dateLines * size('day_date_size') * 1.2
+      + (config.show_forecast_toggle && config.show_forecast !== false ? 32 : 0);
+    return Math.max(text, size('main_icon_size'), clock);
+  }
   // The default header reserves room for the icon only when there is no title.
   return Math.max(text, config.title ? 0 : 59 + size('main_icon_size') / 2);
 }

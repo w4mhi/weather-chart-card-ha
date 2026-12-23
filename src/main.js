@@ -1,5 +1,5 @@
 import locale from './locale.js';
-import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS } from './defaults.js';
+import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS, defaultMainIconSize, isIconLeft } from './defaults.js';
 import {
   getTemperatureRangeC,
   hasLightBackground,
@@ -124,6 +124,7 @@ setConfig(config) {
     }
   };
 
+  cardConfig.main_icon_size = config.main_icon_size || defaultMainIconSize(cardConfig);
   cardConfig.units.speed = config.speed ? config.speed : cardConfig.units.speed;
 
   // An empty title disables the card header. The default 'Weather' is applied
@@ -950,7 +951,7 @@ updateChart({ forecasts, forecastChart } = this) {
 
       <ha-card header="${config.title}">
         <div class="card">
-          ${renderClock(this)}
+          ${isIconLeft(config) && !forecastOnly ? '' : renderClock(this)}
           ${forecastOnly ? '' : html`
             <div class="current ${actionable ? 'actionable' : ''}"
               role=${actionable ? 'button' : nothing}

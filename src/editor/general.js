@@ -193,6 +193,14 @@ export function generalSettings(editor) {
         </select>
       </div>
 
+      <div class="select-row">
+        <label for="icon-position">Main icon position</label>
+        <select id="icon-position" class="native-select" @change="${editor._handleIconPositionChange}">
+          <option value="center" ?selected=${editor._value('icon_position') !== 'left'}>Center</option>
+          <option value="left" ?selected=${editor._value('icon_position') === 'left'}>Left, temperature in the center</option>
+        </select>
+      </div>
+
       <h5>Icons settings:</h5>
       <div class="icon-container">
         <div class="switch-right">

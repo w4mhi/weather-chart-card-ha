@@ -1,6 +1,8 @@
 // Current conditions: temperature, condition text and the large icon.
 import { html } from 'lit';
+import { isIconLeft } from '../defaults.js';
 import { convertTemperature } from '../units.js';
+import { renderClock } from './clock.js';
 import { renderWeatherIcon } from './icons.js';
 
 export function renderMain(card) {
@@ -29,9 +31,12 @@ export function renderMain(card) {
   roundedFeelsLike = round(roundedFeelsLike);
 
   const { condition, sunState } = currentCondition(card);
+  // With the icon on the left, the clock is a column of the same row, so the
+  // text between them wraps instead of running into it.
+  const iconLeft = isIconLeft(config);
 
   return html`
-    <div class="main">
+    <div class="main${iconLeft ? ' icon-left' : ''}">
       <!-- Left: Temperature and condition info -->
       <div class="temp-info">
         <div class="current-temp">
@@ -60,6 +65,7 @@ export function renderMain(card) {
         ${renderWeatherIcon(config, condition, sunState)}
       </div>
 
+      ${iconLeft ? renderClock(card) : ''}
     </div>
   `;
 }

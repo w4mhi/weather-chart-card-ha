@@ -1,5 +1,5 @@
 import { LitElement, html } from 'lit';
-import { configValue } from './defaults.js';
+import { configValue, withIconPosition } from './defaults.js';
 import { alternatePage } from './editor/alternate-page.js';
 import { climatePage } from './editor/climate-page.js';
 import { forecastPage } from './editor/forecast-page.js';
@@ -242,6 +242,14 @@ class WeatherChartCardEditor extends LitElement {
     const newConfig = JSON.parse(JSON.stringify(this._config));
     newConfig.forecast = { ...newConfig.forecast, style: event.target.value };
     this.configChanged(newConfig);
+    this.requestUpdate();
+  }
+
+  _handleIconPositionChange(event) {
+    if (!this._config) {
+      return;
+    }
+    this.configChanged(withIconPosition(this._config, event.target.value));
     this.requestUpdate();
   }
 

@@ -1,5 +1,8 @@
 // Clock, day and date, and the daily/hourly button.
-import { html } from 'lit';
+import { html, nothing } from 'lit';
+import { isIconLeft } from '../defaults.js';
+
+const stopPropagation = (event) => event.stopPropagation();
 
 export function renderClock(card) {
   const { config } = card;
@@ -29,6 +32,11 @@ export function renderClock(card) {
     return html``;
   }
 
+  // With the icon on the left the clock is inside the area with the card's tap
+  // and hold actions, so the button keeps its own events from reaching them.
+  const inActionArea = isIconLeft(config) && showMain;
+  const stop = inActionArea ? stopPropagation : nothing;
+
   return html`
     <div class="current-time">
       ${showTime ? html`
@@ -39,7 +47,14 @@ export function renderClock(card) {
       ` : ''}
       ${showForecastToggle ? html`
         <button class="forecast-toggle"
-          @click="${() => card.handleForecastToggleClick()}"
+          @pointerdown=${stop}
+          @pointerup=${stop}
+          @keydown=${stop}
+          @contextmenu=${stop}
+          @click="${(event) => {
+            if (inActionArea) event.stopPropagation();
+            card.handleForecastToggleClick();
+          }}"
           title="${card._canAutoRotate ? card.ll('auto') : ''}">
           ${card.config.forecast.type === 'daily' ? card.ll('hourly') : card.ll('daily')}
           ${card._canAutoRotate ? html`<ha-icon class="auto-rotate-icon" icon="mdi:autorenew" aria-label="${card.ll('auto')}"></ha-icon>` : ''}
@@ -91,6 +106,12 @@ export function updateClock(card) {
   const currentDateFormatted = new Intl.DateTimeFormat(selectedLocale, {
     day: 'numeric', month: 'long', timeZone: timezone
   }).format(currentDate);
+
+  // Intl joins AM/PM to the time with a non-breaking space. Beside a left icon
+  // there is no room to spare on a narrow card, so let AM/PM wrap there.
+  if (isIconLeft(card.config)) {
+    currentTime = currentTime.replace(/[\u00a0\u202f]/g, ' ');
+  }
 
   const cardDiv = card.shadowRoot.querySelector('.card');
   if (cardDiv) {

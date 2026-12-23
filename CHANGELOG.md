@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- `icon_position: left`: the main icon on the left and the temperature and condition in the center, below any title. The icon is 100px unless `main_icon_size` is set. The default, `center`, is unchanged (#79).
 - Sizing for Sections dashboards. The card takes the full section width and an automatic height; with a fixed number of rows (the card's Layout tab), the chart grows or shrinks to fill it. The smallest number of rows follows the parts that are shown.
 
 ### Changed

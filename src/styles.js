@@ -1,5 +1,6 @@
 // Stylesheet of the card. Sizes and spacing follow the card's config.
 import { html } from 'lit';
+import { isIconLeft } from './defaults.js';
 import { MIN_FILL_CHART_HEIGHT } from './size.js';
 
 export function cardStyles(config, fillsCell = false) {
@@ -81,6 +82,7 @@ export function cardStyles(config, fillsCell = false) {
       color: var(--secondary-text-color);
       direction: var(--direction, inherit);
     }
+    ${isIconLeft(config) && config.show_main !== false ? iconLeftStyles(config) : ''}
     .main span {
       font-size: 18px;
       color: var(--secondary-text-color);
@@ -292,6 +294,60 @@ function fillCellStyles() {
       flex: 1 1 0;
       height: auto;
       min-height: ${MIN_FILL_CHART_HEIGHT}px;
+    }
+  `;
+}
+
+/**
+ * The icon on the left, the temperature and condition in the centre, the clock
+ * on the right: three columns, so that nothing overlaps on a narrow card.
+ */
+function iconLeftStyles(config) {
+  const size = Number(config.main_icon_size) || 100;
+  // The bundled icons have empty space around the drawing; pull it into the
+  // card's padding. Custom and MDI icons may not have any.
+  const bundled = config.animated_icons === true && !config.icons;
+  const shift = bundled ? Math.min(16, Math.round(size * 0.12)) : 0;
+  return `
+    .main.icon-left {
+      display: grid;
+      /* Equal sides centre the text. On a narrow card the icon gives way first. */
+      grid-template-columns: minmax(min(${size - shift}px, 24%), 1fr) minmax(min-content, auto) minmax(min-content, 1fr);
+      column-gap: 8px;
+      align-items: center;
+      position: static;
+      min-height: 0;
+    }
+    .main.icon-left .weather-icon {
+      grid-column: 1;
+      grid-row: 1;
+      position: static;
+      transform: none;
+      line-height: 0;
+      margin-inline-start: -${shift}px;
+    }
+    .main.icon-left .weather-icon img {
+      max-width: 100%;
+      height: auto;
+    }
+    .main.icon-left .temp-info {
+      grid-column: 2;
+      grid-row: 1;
+      text-align: center;
+    }
+    .main.icon-left .current-temp {
+      white-space: nowrap;
+    }
+    .main.icon-left .current-time {
+      grid-column: 3;
+      grid-row: 1;
+      position: static;
+      align-self: start;
+      line-height: 1.2;
+      text-align: end;
+      /* Where the default layout has it: 24px from the top of the card. The
+         title above the row is 76px tall. */
+      margin-top: ${config.title ? '-52px' : '8px'};
     }
   `;
 }
