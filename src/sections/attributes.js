@@ -1,6 +1,6 @@
 // The row of current values: humidity, pressure, sun times, wind and more.
 import { html } from 'lit';
-import { convertTemperature, convertVisibility, formatPressure } from '../units.js';
+import { convertTemperature, convertVisibility, formatPressure, hasNumber } from '../units.js';
 import { convertWindSpeed, getWindDirIcon } from '../wind.js';
 import { getWindDir } from './wind.js';
 
@@ -28,6 +28,9 @@ export function renderAttributes(card) {
 
   const { value: dPressure, unit: pressureUnit } = formatPressure(pressure, card.sourceUnit('press', 'pressure_unit'), card.unitPressure);
 
+  // Some sensors report a long fraction, such as 45.2999992370605.
+  const dHumidity = hasNumber(humidity) ? Math.round(humidity * 10) / 10 : humidity;
+
   const showHumidity = config.show_humidity !== false;
   const showPressure = config.show_pressure !== false;
   const showWindDirection = config.show_wind_direction !== false;
@@ -50,7 +53,7 @@ export function renderAttributes(card) {
       ${((showHumidity && humidity !== undefined) || (showPressure && dPressure !== undefined) || (showDewpoint && dew_point !== undefined) || (showVisibility && dVisibility !== undefined)) ? html`
         <div>
           ${showHumidity && humidity !== undefined ? html`
-            <ha-icon icon="hass:water-percent"></ha-icon> <span class="water-percent">${humidity} %</span><br>
+            <ha-icon icon="hass:water-percent"></ha-icon> <span class="water-percent">${dHumidity} %</span><br>
           ` : ''}
           ${showPressure && dPressure !== undefined ? html`
             <ha-icon icon="hass:gauge"></ha-icon> <span class="pressure">${dPressure} ${card.ll('units')[pressureUnit] || pressureUnit}</span> <br>
