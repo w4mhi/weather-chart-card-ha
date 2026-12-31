@@ -944,6 +944,15 @@ test('custom sensors are converted from their own unit', () => {
   assert.match(own, /30\.00 inHg 41 °F 5 m\/s 10 m\/s$/);
 });
 
+test('humidity is rounded to one decimal at most', () => {
+  for (const [state, shown] of [['45.2999992370605', '45.3'], ['45.04', '45'], ['45', '45'], ['0', '0']]) {
+    assert.ok(sensorCardText({ humid: [state, '%'] }).includes(` ${shown} % `), state);
+  }
+  // The weather entity's own humidity too, and text that is not a number stays as it is.
+  assert.match(sensorCardText({}, { attributes: { humidity: 61.666666 } }), / 61\.7 % /);
+  assert.match(sensorCardText({ humid: ['high', undefined] }), / high % /);
+});
+
 test('each custom sensor uses its own unit, the other values the weather entity\'s', () => {
   const text = sensorCardText({ windspeed: ['5', 'm/s'] }, { units: { speed: 'mph', temperature: '°F' } });
   assert.match(text, /^68 °F/);
