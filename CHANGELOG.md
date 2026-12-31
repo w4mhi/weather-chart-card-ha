@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `entities`: your own entities under the current conditions, such as daily, weekly and monthly rain totals. Each has an icon, name and value, and opens its details on a click. Name, icon, unit, decimals and attribute can be set in YAML (#69).
+- `decimals`: show values with 0, 1 or 2 decimals, for all of them (`all`) or per kind: temperature, humidity, pressure, wind speed, visibility, UV index, precipitation and precipitation probability. It is in the editor's new Decimals panel. Without it, values look as before.
+
+### Changed
+- The editor's "Rounding Temperatures" switch is now the temperature choice in the Decimals panel. `forecast.round_temp` keeps working in existing configs.
+- The editor's settings are grouped in collapsible panels: header, current conditions, forecast chart, wind, icons, temperature colors, units, decimals, language and location, and alternative sensors. They replace the tabs and the long list above them.
+- The card does nothing when Home Assistant reports a change in an entity it does not use. This saves work on wall tablets and other slow devices.
+- The alternative sensors in the editor show a description instead of their option name.
+
+### Fixed
+- Humidity from a sensor with a long fraction (45.2999992370605) is rounded to one decimal (#87).
+
+### Deprecated
+- The separate `icons`, `icons2` and `icons3` folders in the release zip will be removed in the release after this one. The card does not use them, as its icons are inside the `.js` file. If your `icons` option points at one of them, use `icon_style` instead, or copy the folder to your own path.
+
 ## 1.11.0
 
 ### Added

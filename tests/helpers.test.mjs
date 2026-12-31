@@ -7,15 +7,18 @@ const { default: WeatherChartCard } = await import('../src/main.js');
 const { DEFAULTS, FORECAST_DEFAULTS, configValue, withIconPosition } = await import('../src/defaults.js');
 const actions = await import('../src/actions.js');
 const { fillsGridCell } = await import('../src/size.js');
+const { renderOwnEntities, withEntityIds } = await import('../src/sections/own-entities.js');
 const { renderAttributes, renderSun } = await import('../src/sections/attributes.js');
-const { currentCondition, renderMain, roundTemperature } = await import('../src/sections/header.js');
+const { currentCondition, renderMain } = await import('../src/sections/header.js');
 const { getWeatherIcon, renderForecastConditionIcons } = await import('../src/sections/icons.js');
-const { precipitationNote } = await import('../src/editor/forecast-page.js');
+const { precipitationNote } = await import('../src/editor/forecast-panel.js');
 const { lastChangedTimestamp, renderLastUpdated } = await import('../src/sections/last-changed.js');
 const { getWindDirLabel, renderWind } = await import('../src/sections/wind.js');
 const { withAlpha } = await import('../src/colors.js');
 const { getZonedDateIndices, languageAndScript } = await import('../src/dates.js');
 const { convertWindSpeed, getWindDirIcon, getWindWarningColor } = await import('../src/wind.js');
+const { decimalsFor, formatDecimals, withDecimals } = await import('../src/decimals.js');
+const { precipitationText, probabilityText, temperatureText } = await import('../src/chart/labels.js');
 const { formatPressure, getPrecipitationAxisMax } = await import('../src/units.js');
 
 // A card with config and hass applied, without rendering it.
@@ -435,12 +438,76 @@ test('withAlpha re-tints rgb, rgba and hex colors', () => {
   assert.equal(withAlpha('orange', 0.2), 'rgba(127, 127, 127, 0.2)');
 });
 
+test('decimals round halves away from zero, on the decimal value', () => {
+  const cases = [
+    [11.5, 0, '12'], [11.49, 0, '11'], [-2.5, 0, '-3'], [-0.4, 0, '0'], [0, 2, '0.00'],
+    [1.005, 2, '1.01'], [1.45, 1, '1.5'], [21, 1, '21.0'], [1013.25, 1, '1013.3'], [1e-7, 2, '0.00'],
+  ];
+  for (const [value, decimals, text] of cases) {
+    assert.equal(formatDecimals(value, decimals), text, `${value} to ${decimals}`);
+  }
+});
+
+test('a kind of value uses its own decimals, then round_temp, then all', () => {
+  assert.equal(decimalsFor({}, 'humidity'), null);
+  assert.equal(decimalsFor({ decimals: null }, 'humidity'), null);
+  assert.equal(decimalsFor({ decimals: { all: 2, humidity: '0' } }, 'humidity'), 0);
+  assert.equal(decimalsFor({ decimals: { all: 2, humidity: '' } }, 'humidity'), 2);
+  for (const invalid of [3, -1, 1.5, 'x']) {
+    assert.equal(decimalsFor({ decimals: { all: 1, humidity: invalid } }, 'humidity'), 1);
+  }
+  const forecast = { round_temp: true };
+  assert.equal(decimalsFor({ forecast }, 'temperature'), 0);
+  assert.equal(decimalsFor({ forecast, decimals: { all: 2 } }, 'temperature'), 0);
+  assert.equal(decimalsFor({ forecast, decimals: { temperature: 1 } }, 'temperature'), 1);
+  assert.equal(decimalsFor({ forecast }, 'humidity'), null);
+});
+
+test('the editor stores decimals as numbers and drops what is unset', () => {
+  const config = { entity: 'weather.home', forecast: { type: 'daily', round_temp: true } };
+  const one = withDecimals(config, 'all', '1');
+  assert.deepEqual(one, { ...config, decimals: { all: 1 } });
+  assert.deepEqual(withDecimals(one, 'all', ''), config);
+  assert.deepEqual(withDecimals(one, 'temperature', '2'),
+    { entity: 'weather.home', forecast: { type: 'daily' }, decimals: { all: 1, temperature: 2 } });
+  assert.equal(config.forecast.round_temp, true);
+});
+
+test('decimals apply to every current value', () => {
+  const attributes = { temperature: 20.55, apparent_temperature: 19.5, dew_point: 10.25, humidity: 45.5, pressure: 1000.4, uv_index: 3.25, visibility: 9.96, visibility_unit: 'km', wind_speed: 36.5, wind_gust_speed: 72 };
+  const text = (decimals, units) => sensorCardText({}, { attributes, units, config: { show_visibility: true, decimals } });
+  const values = (shown) => shown.match(/-?\d+(\.\d+)?/g);
+  assert.deepEqual(values(text(undefined)), ['20.6', '19.5', '45.5', '1000', '10', '9.96', '3.3', '37', '72']);
+  assert.deepEqual(values(text({ all: 0 })), ['21', '20', '46', '1000', '10', '10', '3', '37', '72']);
+  assert.deepEqual(values(text({ all: 1 })), ['20.6', '19.5', '45.5', '1000.4', '10.3', '10.0', '3.3', '36.5', '72.0']);
+  assert.deepEqual(values(text({ all: 2, humidity: 0 })), ['20.55', '19.50', '46', '1000.40', '10.25', '9.96', '3.25', '36.50', '72.00']);
+  // Beaufort forces stay whole.
+  assert.deepEqual(values(text({ wind_speed: 2 }, { speed: 'Bft' })).slice(-2), ['5', '8']);
+});
+
+test('decimals apply to the chart labels and points', () => {
+  const chart = (decimals, forecast = {}) => {
+    const card = makeCard({ decimals, forecast: { show_probability: true, ...forecast } });
+    card.weather = { attributes: { temperature_unit: '°C', precipitation_unit: 'mm' } };
+    card.forecastItems = 1;
+    card.forecasts = [{ datetime: '2026-10-31T12:00:00Z', temperature: 11.55, templow: 4, precipitation: 0.449, precipitation_probability: 40.5 }];
+    const data = card.computeForecastData();
+    const type = card.getPrecipitationType();
+    return [temperatureText(card.config, data.tempHigh[0]), temperatureText(card.config, data.tempLow[0]),
+      precipitationText(card.config, type, data.precip[0]), probabilityText(card.config, 40.5)];
+  };
+  assert.deepEqual(chart(undefined), ['11.6', '4', '0.5', '41']);
+  assert.deepEqual(chart({ all: 0 }), ['12', '4', '0', '41']);
+  // 0.449 is 0.4, not 0.45 rounded again to 0.5.
+  assert.deepEqual(chart({ all: 1 }), ['11.6', '4.0', '0.4', '40.5']);
+  assert.deepEqual(chart({ all: 2 }), ['11.55', '4.00', '0.45', '40.50']);
+  assert.deepEqual(chart({ all: 0 }, { precipitation_type: 'probability' })[2], '41');
+});
+
 test('round_temp rounds the current temperature and feels like too', () => {
-  assert.equal(roundTemperature(11.3, true), 11);
-  assert.equal(roundTemperature(11.6, true), 12);
-  assert.equal(String(roundTemperature(-0.4, true)), '0');
-  assert.equal(roundTemperature(11.36, false), 11.4);
-  assert.ok(Number.isNaN(roundTemperature(NaN, false)));
+  const text = sensorCardText({}, { attributes: { temperature: 11.6, apparent_temperature: 11.3 }, config: { forecast: { round_temp: true } } });
+  assert.match(text, /^12 °C/);
+  assert.match(text, /Feels like 11°C/i);
 });
 
 test('the three icon folders hold the same icon names', async () => {
@@ -905,12 +972,13 @@ test('#77 gradient colors stay readable on light and dark cards', () => {
 });
 
 // Text of the current values with custom sensors, through the real `set hass`.
-function sensorCardText(sensors, { units = {}, attributes = {} } = {}) {
+function sensorCardText(sensors, { units = {}, attributes = {}, config = {} } = {}) {
   const card = new WeatherChartCard();
   card.syncForecastSubscriptions = () => {};
   card.setConfig({
     entity: 'weather.home', units, locale: 'en', show_sun: false, show_feels_like: true, show_dew_point: true, show_wind_gust_speed: true,
     ...Object.fromEntries(Object.keys(sensors).map((key) => [key, `sensor.${key}`])),
+    ...config,
   });
   card.hass = {
     language: 'en',
@@ -999,4 +1067,128 @@ test('only a fixed row count in a Sections grid makes the card fill its cell', (
   // Home Assistant ignores layout_options once grid_options exists.
   assert.equal(fills({ grid_options: { columns: 6 }, layout_options: { grid_rows: 8 } }), false);
   assert.equal(fills({ grid_options: { rows: 8 } }, null), false);
+});
+
+// A connected card's `set hass`, counting the full passes and the forecast syncs.
+function makeUpdatingCard(config = {}) {
+  const card = new WeatherChartCard();
+  card.setConfig({ entity: 'weather.home', ...config });
+  const counts = { renders: 0, syncs: 0 };
+  // Lit calls this for every property set, then asks hasChanged() whether to render.
+  card.requestUpdate = (name, oldValue, options) => {
+    if (name === undefined || (options.hasChanged || ((value, old) => value !== old))(card[name], oldValue)) counts.renders += 1;
+  };
+  card.syncForecastSubscriptions = () => { counts.syncs += 1; };
+  const base = {
+    states: {
+      'weather.home': { state: 'sunny', attributes: { temperature: 20 } },
+      'sensor.other': { state: '1', attributes: {} },
+      'sensor.rain': { state: '1', attributes: {} },
+    },
+    language: 'en', config: { time_zone: 'UTC', unit_system: {} }, themes: { theme: 'default' }, connection: {},
+  };
+  const change = (id, state) => ({ ...base, states: { ...base.states, [id]: { state, attributes: { temperature: 21 } } } });
+  return { card, counts, base, change };
+}
+
+test('an update that touches none of the card\'s entities does no work', () => {
+  const { card, counts, base, change } = makeUpdatingCard();
+  card.hass = base;
+  assert.equal(counts.syncs, 1);
+  counts.renders = 0;
+  const unrelated = change('sensor.other', '2');
+  card.hass = unrelated;
+  assert.deepEqual(counts, { renders: 0, syncs: 1 });
+  // The newest object is kept all the same, for later reads.
+  assert.equal(card._hass, unrelated);
+
+  card.hass = change('weather.home', 'rainy');
+  assert.equal(counts.syncs, 2);
+  assert.ok(counts.renders > 0);
+  assert.equal(card.temperature, 21);
+});
+
+test('every entity in the config, and what Home Assistant sends along, counts as a change', () => {
+  const uses = (config) => {
+    const { card, counts, base, change } = makeUpdatingCard(config);
+    card.hass = base;
+    card.hass = change('sensor.rain', '2');
+    return counts.syncs === 2;
+  };
+  assert.equal(uses({}), false);
+  for (const key of ['temp', 'feels_like', 'description', 'press', 'humid', 'uv', 'winddir', 'windspeed', 'dew_point', 'wind_gust_speed', 'visibility']) {
+    assert.equal(uses({ [key]: 'sensor.rain' }), true, key);
+  }
+  assert.equal(uses({ entities: ['sensor.rain'] }), true);
+  assert.equal(uses({ entities: [{ entity: 'sensor.rain' }] }), true);
+  assert.equal(uses({ forecast: { daily_entity: 'sensor.rain' } }), true);
+  assert.equal(uses({ forecast: { hourly_entity: 'sensor.rain' } }), true);
+  assert.equal(uses({ forecast: { extra_rows: [{ entity: 'sensor.rain' }] } }), true);
+
+  for (const part of [{ language: 'de' }, { themes: { theme: 'dark' } }, { config: { time_zone: 'Asia/Tokyo', unit_system: {} } }, { connection: {} }, { localize: () => '' }]) {
+    const { card, counts, base } = makeUpdatingCard();
+    card.hass = base;
+    card.hass = { ...base, ...part };
+    assert.equal(counts.syncs, 2, Object.keys(part)[0]);
+  }
+});
+
+test('a skipped update never leaves the card stale', (t) => {
+  const { card, counts, base } = makeUpdatingCard();
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  card.hass = base;
+  card.hass = { ...base };
+  assert.equal(counts.syncs, 1);
+  // Relative times and day/night move on without any entity changing.
+  t.mock.timers.tick(60_000);
+  card.hass = { ...base };
+  assert.equal(counts.syncs, 2);
+  // A new config reads its entities from the next update.
+  card.setConfig({ entity: 'weather.home', temp: 'sensor.rain' });
+  card.hass = { ...base };
+  assert.equal(counts.syncs, 3);
+  assert.equal(card.temperature, '1');
+  // Leaving the view closes the forecast subscriptions; coming back reopens them.
+  card.disconnectedCallback();
+  card.hass = { ...base };
+  assert.equal(counts.syncs, 4);
+});
+
+test('#69 own entities show name, icon and value', () => {
+  const states = {
+    'sensor.rain_day': { state: '12.345', attributes: { friendly_name: 'Rain today', unit_of_measurement: 'mm', icon: 'mdi:weather-pouring' } },
+    'sensor.rain_week': { state: '40', attributes: { friendly_name: 'Rain week', unit_of_measurement: 'mm', last_reset: 'Monday' } },
+    'sensor.down': { state: 'unavailable', attributes: { friendly_name: 'Rain month', unit_of_measurement: 'mm' } },
+    'binary_sensor.window': { state: 'off', attributes: { friendly_name: 'Window' } },
+  };
+  const text = (entities, config = {}, hass = {}) => plainText(renderOwnEntities(makeCard({ entities, ...config }, { states, ...hass })));
+  assert.equal(text(['sensor.rain_day']), 'Rain today 12.345 mm');
+  assert.equal(text([{ entity: 'sensor.rain_day', name: 'Today', decimals: 1 }, 'sensor.rain_week']), 'Today 12.3 mm Rain week 40 mm');
+  assert.equal(text([{ entity: 'sensor.rain_day', name: '', unit: 'l/m²' }]), '12.345 l/m²');
+  assert.equal(text([{ entity: 'sensor.rain_week', attribute: 'last_reset' }]), 'Rain week Monday');
+  // An entity that is down, or misspelled, keeps its place.
+  assert.equal(text(['sensor.down', 'sensor.typo']), 'Rain month -- sensor.typo --');
+  // Home Assistant's own formatting: precision, translated states.
+  assert.equal(text(['binary_sensor.window'], {}, { formatEntityState: () => 'Closed' }), 'Window Closed');
+  // Part of the current conditions, but not of their attributes row.
+  assert.equal(text(['sensor.rain_week'], { show_main: false }), '');
+  assert.equal(text(['sensor.rain_week'], { show_attributes: false }), 'Rain week 40 mm');
+  // Nothing usable in the option.
+  for (const entities of [undefined, null, [], 'sensor.rain_day', [null, {}, 5]]) assert.equal(text(entities), '');
+  assert.equal(text([{ entity: 'sensor.rain_day', decimals: 500 }]), 'Rain today 12.345 mm');
+});
+
+test('#69 own entities raise the minimum size', () => {
+  const size = (entities) => makeCard({ entities }).getCardSize();
+  assert.ok(size(['a.a', 'a.b', 'a.c', 'a.d']) > size([]));
+  assert.ok(makeCard({ entities: ['a.a', 'a.b', 'a.c', 'a.d'] }).getGridOptions().min_rows > makeCard().getGridOptions().min_rows);
+});
+
+test('#69 picking entities in the editor keeps names and icons written in YAML', () => {
+  const named = { entity: 'sensor.a', name: 'A', icon: 'mdi:water' };
+  assert.deepEqual(withEntityIds({ entities: [named, 'sensor.b'] }, ['sensor.b', 'sensor.a', 'sensor.c']).entities, ['sensor.b', named, 'sensor.c']);
+  // The same entity twice, with different attributes.
+  const twice = [{ entity: 'sensor.a', attribute: 'x' }, { entity: 'sensor.a', attribute: 'y' }];
+  assert.deepEqual(withEntityIds({ entities: twice }, ['sensor.a', 'sensor.a']).entities, twice);
+  assert.equal('entities' in withEntityIds({ entities: ['sensor.b'] }, []), false);
 });

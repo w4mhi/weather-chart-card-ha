@@ -1,5 +1,6 @@
 // Wind speed and direction under the chart.
 import { html } from 'lit';
+import { decimalsFor } from '../decimals.js';
 import { hasNumber } from '../units.js';
 import { convertWindSpeed, getWindDirIcon, getWindWarningColor } from '../wind.js';
 
@@ -24,6 +25,7 @@ export function renderWind(card) {
   }
 
   const showDirection = config.forecast.show_wind_direction !== false;
+  const decimals = decimalsFor(config, 'wind_speed');
   const forecastType = config.forecast.type || 'daily';
   const forecastWindUnit = card.getForecastEntityAttributes(forecastType).wind_speed_unit
     || (card.weather && card.weather.attributes.wind_speed_unit);
@@ -42,7 +44,7 @@ export function renderWind(card) {
           return html`<div class="wind-detail"></div>`;
         }
 
-        const dWindSpeed = convertWindSpeed(item.wind_speed, card.unitSpeed, forecastWindUnit);
+        const dWindSpeed = convertWindSpeed(item.wind_speed, card.unitSpeed, forecastWindUnit, decimals);
         const warningColor = hasSpeed ? getWindWarningColor(item.wind_speed, forecastWindUnit, config.forecast.wind_warning) : null;
         // The arrow shows where the wind blows to; the name says where it comes
         // from, as forecasts word it. Together they cannot be misread.

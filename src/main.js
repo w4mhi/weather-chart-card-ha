@@ -1,4 +1,5 @@
 import locale from './locale.js';
+import { decimalsFor } from './decimals.js';
 import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS, defaultMainIconSize, isIconLeft } from './defaults.js';
 import {
   getTemperatureRangeC,
@@ -45,9 +46,11 @@ import { renderAttributes } from './sections/attributes.js';
 import { renderClock, updateClock } from './sections/clock.js';
 import { renderExtraRows } from './sections/extra-rows.js';
 import { renderMain } from './sections/header.js';
+import { renderOwnEntities } from './sections/own-entities.js';
 import { renderForecastConditionIcons } from './sections/icons.js';
 import { renderLastUpdated } from './sections/last-changed.js';
 import { renderWind } from './sections/wind.js';
+import { hassSnapshot, sameSnapshot } from './hass-changes.js';
 import { cardSize, fillsGridCell, gridOptions } from './size.js';
 import { cardStyles } from './styles.js';
 import { GestureDetector, hasAction } from './actions.js';
@@ -71,6 +74,10 @@ if (CARD_VERSION !== 'dev') {
   console.info(`weather-chart-card-ha ${CARD_VERSION}`);
 }
 
+// How long updates that change nothing for the card may be skipped, in ms. Texts
+// like "5 minutes ago" and the day/night icon change with time alone.
+const MAX_SKIP_MS = 60 * 1000;
+
 class WeatherChartCard extends LitElement {
 
 static getConfigElement() {
@@ -92,7 +99,8 @@ static getStubConfig(hass, unusedEntities, allEntities) {
 
   static get properties() {
     return {
-      _hass: {},
+      // Stored on every update; `set hass` asks for a render when one is due.
+      _hass: { hasChanged: () => false },
       config: {},
       language: {},
       sun: {type: Object},
@@ -150,6 +158,7 @@ setConfig(config) {
   }
 
   this.config = cardConfig;
+  this._hassSnapshot = null;
   if (!config.entity) {
     throw new Error('Please, define entity in the card config');
   }
@@ -160,6 +169,15 @@ setConfig(config) {
 
 set hass(hass) {
   this._hass = hass;
+  const snapshot = hassSnapshot(hass, this.config);
+  const now = Date.now();
+  if (this._hassSnapshot && now - this._hassSnapshotTime < MAX_SKIP_MS && sameSnapshot(snapshot, this._hassSnapshot)) {
+    return;
+  }
+  this._hassSnapshot = snapshot;
+  this._hassSnapshotTime = now;
+  this.requestUpdate();
+
   this.language = this.config.locale || hass.selectedLanguage || hass.language;
   this.sun = 'sun.sun' in hass.states ? hass.states['sun.sun'] : null;
   // The weather entity must be assigned before the units are derived from it,
@@ -476,6 +494,8 @@ handleForecastTypeToggle() {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    // The forecast subscriptions close below; the next `set hass` reopens them.
+    this._hassSnapshot = null;
     this.detachResizeObserver();
     // Reattach on the next connect: HA disconnects cards on every view change.
     this.resizeInitialized = false;
@@ -880,7 +900,8 @@ computeForecastData({ config, forecastItems } = this) {
   const sourcePrecipUnit = this.getSourcePrecipitationUnit();
   return chartSeries(this.getVisibleForecast(forecastItems), {
     precipitationType: this.getPrecipitationType(),
-    roundTemp: config.forecast.round_temp == true,
+    temperatureDecimals: decimalsFor(config, 'temperature'),
+    precipitationDecimals: decimalsFor(config, 'precipitation'),
     temperatureUnits: {
       from: this.getForecastEntityAttributes(forecastType).temperature_unit
         || (this.weather && this.weather.attributes.temperature_unit),
@@ -967,6 +988,7 @@ updateChart({ forecasts, forecastChart } = this) {
               ${renderMain(this)}
               ${renderAttributes(this)}
             </div>
+            ${renderOwnEntities(this)}
           `}
           ${showForecast ? html`
             <div class="chart-container ${actionable ? 'actionable' : ''}"

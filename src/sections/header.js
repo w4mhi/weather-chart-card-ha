@@ -1,5 +1,6 @@
 // Current conditions: temperature, condition text and the large icon.
 import { html } from 'lit';
+import { decimalsFor, formatDecimals } from '../decimals.js';
 import { isIconLeft } from '../defaults.js';
 import { convertTemperature } from '../units.js';
 import { renderClock } from './clock.js';
@@ -15,20 +16,17 @@ export function renderMain(card) {
   const showCurrentCondition = config.show_current_condition !== false;
   const showTemperature = config.show_temperature !== false;
 
-  const round = (value) => roundTemperature(value, config.forecast.round_temp);
-  let roundedTemperature = parseFloat(temperature);
+  const decimals = decimalsFor(config, 'temperature');
+  const show = (value) => formatTemperature(value, decimals);
+  let currentTemperature = parseFloat(temperature);
 
   // Temperature conversion
-  roundedTemperature = convertTemperature(roundedTemperature, card.sourceUnit('temp', 'temperature_unit'), card.unitTemperature);
+  currentTemperature = convertTemperature(currentTemperature, card.sourceUnit('temp', 'temperature_unit'), card.unitTemperature);
 
-  roundedTemperature = round(roundedTemperature);
-
-  let roundedFeelsLike = parseFloat(feels_like);
+  let feelsLike = parseFloat(feels_like);
 
   // Feels like conversion
-  roundedFeelsLike = convertTemperature(roundedFeelsLike, card.sourceUnit('feels_like', 'temperature_unit'), card.unitTemperature);
-
-  roundedFeelsLike = round(roundedFeelsLike);
+  feelsLike = convertTemperature(feelsLike, card.sourceUnit('feels_like', 'temperature_unit'), card.unitTemperature);
 
   const { condition, sunState } = currentCondition(card);
   // With the icon on the left, the clock is a column of the same row, so the
@@ -40,17 +38,17 @@ export function renderMain(card) {
       <!-- Left: Temperature and condition info -->
       <div class="temp-info">
         <div class="current-temp">
-          ${showTemperature ? html`${Number.isFinite(roundedTemperature) ? roundedTemperature : '--'}<span>${card.unitTemperature || card.getUnit('temperature')}</span>` : ''}
+          ${showTemperature ? html`${Number.isFinite(currentTemperature) ? show(currentTemperature) : '--'}<span>${card.unitTemperature || card.getUnit('temperature')}</span>` : ''}
         </div>
         ${showCurrentCondition ? html`
           <div class="current-condition">
             ${card.localizeCondition(condition)}
           </div>
         ` : ''}
-        ${showFeelsLike && Number.isFinite(roundedFeelsLike) ? html`
+        ${showFeelsLike && Number.isFinite(feelsLike) ? html`
           <div class="feels-like">
             ${card.ll('feelsLike')}
-            ${roundedFeelsLike}${card.unitTemperature || card.getUnit('temperature')}
+            ${show(feelsLike)}${card.unitTemperature || card.getUnit('temperature')}
           </div>
         ` : ''}
         ${showDescription ? html`
@@ -105,15 +103,7 @@ export function currentCondition(card) {
   return { condition, sunState };
 }
 
-/**
- * Round a current temperature for display: to whole degrees when
- * `forecast.round_temp` is on (like the chart), otherwise to one decimal.
- */
-export function roundTemperature(value, wholeDegrees) {
-  if (isNaN(value)) {
-    return value;
-  }
-  return wholeDegrees == true
-    ? Math.round(value)
-    : Math.round(value * 10) / 10;
+/** A temperature for display: with fixed `decimals`, or by default at most one. */
+export function formatTemperature(value, decimals) {
+  return decimals === null ? Math.round(value * 10) / 10 : formatDecimals(value, decimals);
 }

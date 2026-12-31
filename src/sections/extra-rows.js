@@ -1,5 +1,6 @@
 // Extra rows of per-day values under the forecast.
 import { html } from 'lit';
+import { parseDecimals } from '../decimals.js';
 
 export function getExtraRows(config) {
   const rows = config.forecast.extra_rows;
@@ -51,9 +52,7 @@ export function renderExtraRows(card) {
     if (!dateKeys.some((key) => key in byDate)) {
       return html``;
     }
-    // toFixed() throws outside 0..100; ignore invalid values instead of breaking the card.
-    const d = Number(row.decimals);
-    const decimals = row.decimals != null && row.decimals !== '' && Number.isInteger(d) && d >= 0 && d <= 100 ? d : null;
+    const decimals = parseDecimals(row.decimals);
 
     return html`
       <div class="extra-row" @click="${() => card.showMoreInfo(row.entity)}">

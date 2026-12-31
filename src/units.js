@@ -1,4 +1,5 @@
 // Unit conversions: temperature, pressure, precipitation and visibility.
+import { formatDecimals } from './decimals.js';
 
 // Whether a value holds a number. Number(null) and Number('') are 0, so a plain
 // Number.isFinite(Number(value)) would take a missing value for a real zero.
@@ -22,20 +23,23 @@ export const PRESSURE_UNITS = Object.keys(PASCALS);
 /**
  * Convert a pressure between any of the units Home Assistant reports, through
  * pascals, and round it for display. An unknown unit is shown unconverted,
- * labelled with its own unit.
+ * labelled with its own unit. Without `decimals` each unit has its own number.
  * @returns {{ value: (number|string|undefined), unit: string }}
  */
-export function formatPressure(value, fromUnit, toUnit = fromUnit) {
+export function formatPressure(value, fromUnit, toUnit = fromUnit, decimals = null) {
   const numericValue = Number(value);
   if (value === undefined || value === null || value === '' || !Number.isFinite(numericValue)) {
     return { value, unit: toUnit || fromUnit };
   }
-  const decimals = { 'kPa': 1, 'cbar': 1, 'bar': 3, 'inHg': 2, 'psi': 2 };
+  const unitDecimals = { 'kPa': 1, 'cbar': 1, 'bar': 3, 'inHg': 2, 'psi': 2 };
   const fromFactor = PASCALS[fromUnit];
   const toFactor = PASCALS[toUnit];
   const unit = fromFactor && toFactor ? toUnit : fromUnit;
   const converted = fromFactor && toFactor ? numericValue * fromFactor / toFactor : numericValue;
-  const places = decimals[unit] || 0;
+  if (decimals !== null) {
+    return { value: formatDecimals(converted, decimals), unit };
+  }
+  const places = unitDecimals[unit] || 0;
   return { value: places ? converted.toFixed(places) : Math.round(converted), unit };
 }
 
@@ -115,22 +119,26 @@ export function convertPrecipitation(value, fromUnit, toUnit) {
   return numericValue * fromFactor / toFactor;
 }
 
-export function convertVisibility(value, fromUnit, toUnit) {
+export function convertVisibility(value, fromUnit, toUnit, decimals = null) {
   const numericValue = Number(value);
   if (!Number.isFinite(numericValue)) {
     return value;
   }
+  const unconverted = decimals === null ? numericValue : formatDecimals(numericValue, decimals);
   if (!fromUnit || !toUnit || fromUnit === toUnit) {
-    return numericValue;
+    return unconverted;
   }
   // Normalize to meters first
   const toMeters = { 'm': 1, 'km': 1000, 'mi': 1609.344, 'yd': 0.9144, 'ft': 0.3048 };
   const fromFactor = toMeters[fromUnit];
   const toFactor = toMeters[toUnit];
   if (!fromFactor || !toFactor) {
-    return numericValue;
+    return unconverted;
   }
   const result = numericValue * fromFactor / toFactor;
+  if (decimals !== null) {
+    return formatDecimals(result, decimals);
+  }
   // Round to 1 decimal place; drop the decimal if the result is a whole number
   return Math.round(result * 10) / 10;
 }

@@ -1,7 +1,8 @@
 // Chart.js options: axes, value labels and tooltip.
 import { getLocalizedDayNumber } from '../dates.js';
 import { temperatureAxisRange } from './data.js';
-import { isolateLtr, precipitationNumber } from './labels.js';
+import { decimalsFor } from '../decimals.js';
+import { isolateLtr, precipitationNumber, precipitationText, probabilityText, temperatureText } from './labels.js';
 import { todayIndex } from './overlays.js';
 
 /** `view` holds what is fixed until the next drawChart(); see there. */
@@ -132,7 +133,7 @@ export function chartOptions(card, view, data) {
         },
         display: (context) => Number.isFinite(context.dataset.data[context.dataIndex]),
         formatter: (value, context) => {
-          return isolateLtr(context.dataset.data[context.dataIndex] + '°');
+          return isolateLtr(temperatureText(config, context.dataset.data[context.dataIndex]) + '°');
         },
       },
       tooltip: {
@@ -171,12 +172,19 @@ export function chartOptions(card, view, data) {
               const rainfallRaw = context.dataset.data[context.dataIndex];
               const rainfallDisplay = precipitationNumber(rainfallRaw);
               if (Number.isFinite(rainfallDisplay)) {
-                value = rainfallDisplay > 9 ? Math.round(rainfallDisplay) : rainfallDisplay.toFixed(1);
+                value = precipitationText(config, precipitationType, rainfallDisplay);
+              }
+            } else {
+              // Without the option, keep the number as Chart.js writes it.
+              const raw = context.dataset.data[context.dataIndex];
+              const isTemperature = context.datasetIndex < 2;
+              if (Number.isFinite(raw) && decimalsFor(config, isTemperature ? 'temperature' : 'precipitation_probability') !== null) {
+                value = isTemperature ? temperatureText(config, raw) : probabilityText(config, raw);
               }
             }
 
             if (precipitationType === 'rainfall' && context.datasetIndex === 2 && config.forecast.show_probability && probability !== undefined && probability !== null) {
-              return label + ': ' + isolateLtr(value + ' ' + precipUnit + ' / ' + Math.round(probability) + '%');
+              return label + ': ' + isolateLtr(value + ' ' + precipUnit + ' / ' + probabilityText(config, probability) + '%');
             } else {
               return label + ': ' + isolateLtr(value + ' ' + unit);
             }
