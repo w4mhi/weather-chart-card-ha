@@ -1,4 +1,5 @@
 import locale from './locale.js';
+import { decimalsFor } from './decimals.js';
 import { DEFAULTS, FORECAST_DEFAULTS, UNITS_DEFAULTS, defaultMainIconSize, isIconLeft } from './defaults.js';
 import {
   getTemperatureRangeC,
@@ -899,7 +900,8 @@ computeForecastData({ config, forecastItems } = this) {
   const sourcePrecipUnit = this.getSourcePrecipitationUnit();
   return chartSeries(this.getVisibleForecast(forecastItems), {
     precipitationType: this.getPrecipitationType(),
-    roundTemp: config.forecast.round_temp == true,
+    temperatureDecimals: decimalsFor(config, 'temperature'),
+    precipitationDecimals: decimalsFor(config, 'precipitation'),
     temperatureUnits: {
       from: this.getForecastEntityAttributes(forecastType).temperature_unit
         || (this.weather && this.weather.attributes.temperature_unit),

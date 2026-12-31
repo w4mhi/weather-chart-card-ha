@@ -9,7 +9,7 @@ const actions = await import('../src/actions.js');
 const { fillsGridCell } = await import('../src/size.js');
 const { renderOwnEntities, withEntityIds } = await import('../src/sections/own-entities.js');
 const { renderAttributes, renderSun } = await import('../src/sections/attributes.js');
-const { currentCondition, renderMain, roundTemperature } = await import('../src/sections/header.js');
+const { currentCondition, renderMain } = await import('../src/sections/header.js');
 const { getWeatherIcon, renderForecastConditionIcons } = await import('../src/sections/icons.js');
 const { precipitationNote } = await import('../src/editor/forecast-panel.js');
 const { lastChangedTimestamp, renderLastUpdated } = await import('../src/sections/last-changed.js');
@@ -17,6 +17,8 @@ const { getWindDirLabel, renderWind } = await import('../src/sections/wind.js');
 const { withAlpha } = await import('../src/colors.js');
 const { getZonedDateIndices, languageAndScript } = await import('../src/dates.js');
 const { convertWindSpeed, getWindDirIcon, getWindWarningColor } = await import('../src/wind.js');
+const { decimalsFor, formatDecimals, withDecimals } = await import('../src/decimals.js');
+const { precipitationText, probabilityText, temperatureText } = await import('../src/chart/labels.js');
 const { formatPressure, getPrecipitationAxisMax } = await import('../src/units.js');
 
 // A card with config and hass applied, without rendering it.
@@ -436,12 +438,76 @@ test('withAlpha re-tints rgb, rgba and hex colors', () => {
   assert.equal(withAlpha('orange', 0.2), 'rgba(127, 127, 127, 0.2)');
 });
 
+test('decimals round halves away from zero, on the decimal value', () => {
+  const cases = [
+    [11.5, 0, '12'], [11.49, 0, '11'], [-2.5, 0, '-3'], [-0.4, 0, '0'], [0, 2, '0.00'],
+    [1.005, 2, '1.01'], [1.45, 1, '1.5'], [21, 1, '21.0'], [1013.25, 1, '1013.3'], [1e-7, 2, '0.00'],
+  ];
+  for (const [value, decimals, text] of cases) {
+    assert.equal(formatDecimals(value, decimals), text, `${value} to ${decimals}`);
+  }
+});
+
+test('a kind of value uses its own decimals, then round_temp, then all', () => {
+  assert.equal(decimalsFor({}, 'humidity'), null);
+  assert.equal(decimalsFor({ decimals: null }, 'humidity'), null);
+  assert.equal(decimalsFor({ decimals: { all: 2, humidity: '0' } }, 'humidity'), 0);
+  assert.equal(decimalsFor({ decimals: { all: 2, humidity: '' } }, 'humidity'), 2);
+  for (const invalid of [3, -1, 1.5, 'x']) {
+    assert.equal(decimalsFor({ decimals: { all: 1, humidity: invalid } }, 'humidity'), 1);
+  }
+  const forecast = { round_temp: true };
+  assert.equal(decimalsFor({ forecast }, 'temperature'), 0);
+  assert.equal(decimalsFor({ forecast, decimals: { all: 2 } }, 'temperature'), 0);
+  assert.equal(decimalsFor({ forecast, decimals: { temperature: 1 } }, 'temperature'), 1);
+  assert.equal(decimalsFor({ forecast }, 'humidity'), null);
+});
+
+test('the editor stores decimals as numbers and drops what is unset', () => {
+  const config = { entity: 'weather.home', forecast: { type: 'daily', round_temp: true } };
+  const one = withDecimals(config, 'all', '1');
+  assert.deepEqual(one, { ...config, decimals: { all: 1 } });
+  assert.deepEqual(withDecimals(one, 'all', ''), config);
+  assert.deepEqual(withDecimals(one, 'temperature', '2'),
+    { entity: 'weather.home', forecast: { type: 'daily' }, decimals: { all: 1, temperature: 2 } });
+  assert.equal(config.forecast.round_temp, true);
+});
+
+test('decimals apply to every current value', () => {
+  const attributes = { temperature: 20.55, apparent_temperature: 19.5, dew_point: 10.25, humidity: 45.5, pressure: 1000.4, uv_index: 3.25, visibility: 9.96, visibility_unit: 'km', wind_speed: 36.5, wind_gust_speed: 72 };
+  const text = (decimals, units) => sensorCardText({}, { attributes, units, config: { show_visibility: true, decimals } });
+  const values = (shown) => shown.match(/-?\d+(\.\d+)?/g);
+  assert.deepEqual(values(text(undefined)), ['20.6', '19.5', '45.5', '1000', '10', '9.96', '3.3', '37', '72']);
+  assert.deepEqual(values(text({ all: 0 })), ['21', '20', '46', '1000', '10', '10', '3', '37', '72']);
+  assert.deepEqual(values(text({ all: 1 })), ['20.6', '19.5', '45.5', '1000.4', '10.3', '10.0', '3.3', '36.5', '72.0']);
+  assert.deepEqual(values(text({ all: 2, humidity: 0 })), ['20.55', '19.50', '46', '1000.40', '10.25', '9.96', '3.25', '36.50', '72.00']);
+  // Beaufort forces stay whole.
+  assert.deepEqual(values(text({ wind_speed: 2 }, { speed: 'Bft' })).slice(-2), ['5', '8']);
+});
+
+test('decimals apply to the chart labels and points', () => {
+  const chart = (decimals, forecast = {}) => {
+    const card = makeCard({ decimals, forecast: { show_probability: true, ...forecast } });
+    card.weather = { attributes: { temperature_unit: '°C', precipitation_unit: 'mm' } };
+    card.forecastItems = 1;
+    card.forecasts = [{ datetime: '2026-10-31T12:00:00Z', temperature: 11.55, templow: 4, precipitation: 0.449, precipitation_probability: 40.5 }];
+    const data = card.computeForecastData();
+    const type = card.getPrecipitationType();
+    return [temperatureText(card.config, data.tempHigh[0]), temperatureText(card.config, data.tempLow[0]),
+      precipitationText(card.config, type, data.precip[0]), probabilityText(card.config, 40.5)];
+  };
+  assert.deepEqual(chart(undefined), ['11.6', '4', '0.5', '41']);
+  assert.deepEqual(chart({ all: 0 }), ['12', '4', '0', '41']);
+  // 0.449 is 0.4, not 0.45 rounded again to 0.5.
+  assert.deepEqual(chart({ all: 1 }), ['11.6', '4.0', '0.4', '40.5']);
+  assert.deepEqual(chart({ all: 2 }), ['11.55', '4.00', '0.45', '40.50']);
+  assert.deepEqual(chart({ all: 0 }, { precipitation_type: 'probability' })[2], '41');
+});
+
 test('round_temp rounds the current temperature and feels like too', () => {
-  assert.equal(roundTemperature(11.3, true), 11);
-  assert.equal(roundTemperature(11.6, true), 12);
-  assert.equal(String(roundTemperature(-0.4, true)), '0');
-  assert.equal(roundTemperature(11.36, false), 11.4);
-  assert.ok(Number.isNaN(roundTemperature(NaN, false)));
+  const text = sensorCardText({}, { attributes: { temperature: 11.6, apparent_temperature: 11.3 }, config: { forecast: { round_temp: true } } });
+  assert.match(text, /^12 °C/);
+  assert.match(text, /Feels like 11°C/i);
 });
 
 test('the three icon folders hold the same icon names', async () => {
@@ -906,12 +972,13 @@ test('#77 gradient colors stay readable on light and dark cards', () => {
 });
 
 // Text of the current values with custom sensors, through the real `set hass`.
-function sensorCardText(sensors, { units = {}, attributes = {} } = {}) {
+function sensorCardText(sensors, { units = {}, attributes = {}, config = {} } = {}) {
   const card = new WeatherChartCard();
   card.syncForecastSubscriptions = () => {};
   card.setConfig({
     entity: 'weather.home', units, locale: 'en', show_sun: false, show_feels_like: true, show_dew_point: true, show_wind_gust_speed: true,
     ...Object.fromEntries(Object.keys(sensors).map((key) => [key, `sensor.${key}`])),
+    ...config,
   });
   card.hass = {
     language: 'en',

@@ -13,7 +13,7 @@ export function panel(id, title, content) {
   `;
 }
 
-/** A switch for a boolean option, given by its path, e.g. 'forecast.round_temp'. */
+/** A switch for a boolean option, given by its path, e.g. 'forecast.night_shading'. */
 export function toggle(editor, path, label, { disabled = false, locked = disabled, hidden = false, note = '' } = {}) {
   return html`
     <div class="switch-container ${locked ? 'locked' : ''}" ?hidden=${hidden}>

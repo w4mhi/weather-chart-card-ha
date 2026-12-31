@@ -1,6 +1,6 @@
 // The chart's lines and bars, with the values printed on them.
 import { withAlpha } from '../colors.js';
-import { isolateLtr, precipitationNumber } from './labels.js';
+import { isolateLtr, precipitationNumber, precipitationText, probabilityText, temperatureText } from './labels.js';
 
 /**
  * Datasets in a fixed order: high, low, precipitation and, optionally, the
@@ -100,15 +100,9 @@ export function chartDatasets(card, view, data) {
 
           // Compact labels leave out the rainfall unit (mm/in); a probability keeps its %.
           const unit = config.forecast.compact_precipitation_labels && precipitationType === 'rainfall' ? '' : ` ${precipUnit}`;
-          let formattedValue;
-          if (precipitationType === 'rainfall') {
-            if (probability !== undefined && probability !== null && config.forecast.show_probability) {
-              formattedValue = `${rainfall > 9 ? Math.round(rainfall) : rainfall.toFixed(1)}${unit}\n${Math.round(probability)}%`;
-            } else {
-              formattedValue = `${rainfall > 9 ? Math.round(rainfall) : rainfall.toFixed(1)}${unit}`;
-            }
-          } else {
-            formattedValue = `${rainfall > 9 ? Math.round(rainfall) : rainfall.toFixed(1)}${unit}`;
+          let formattedValue = `${precipitationText(config, precipitationType, rainfall)}${unit}`;
+          if (precipitationType === 'rainfall' && probability !== undefined && probability !== null && config.forecast.show_probability) {
+            formattedValue += `\n${probabilityText(config, probability)}%`;
           }
 
           formattedValue = formattedValue.replace('\n', '\n\n');
@@ -136,7 +130,7 @@ export function chartDatasets(card, view, data) {
     datasets[0].datalabels = {
       display: (context) => Number.isFinite(context.dataset.data[context.dataIndex]),
       formatter: (value, context) => {
-        return isolateLtr(context.dataset.data[context.dataIndex] + '°');
+        return isolateLtr(temperatureText(config, context.dataset.data[context.dataIndex]) + '°');
       },
       align: 'top',
       anchor: 'center',
@@ -154,7 +148,7 @@ export function chartDatasets(card, view, data) {
     datasets[1].datalabels = {
       display: (context) => Number.isFinite(context.dataset.data[context.dataIndex]),
       formatter: (value, context) => {
-        return isolateLtr(context.dataset.data[context.dataIndex] + '°');
+        return isolateLtr(temperatureText(config, context.dataset.data[context.dataIndex]) + '°');
       },
       align: 'bottom',
       anchor: 'center',

@@ -1,18 +1,10 @@
 // Extra rows of per-day values under the forecast.
 import { html } from 'lit';
+import { parseDecimals } from '../decimals.js';
 
 export function getExtraRows(config) {
   const rows = config.forecast.extra_rows;
   return Array.isArray(rows) ? rows.filter((row) => row && row.entity) : [];
-}
-
-/**
- * A `decimals` option, or null when it is missing or invalid: toFixed() and
- * toLocaleString() throw outside 0..100, which would break the whole card.
- */
-export function parseDecimals(value) {
-  const number = Number(value);
-  return value != null && value !== '' && Number.isInteger(number) && number >= 0 && number <= 100 ? number : null;
 }
 
 /**

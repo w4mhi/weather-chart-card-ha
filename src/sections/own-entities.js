@@ -1,6 +1,6 @@
 // The user's own entities under the current conditions, e.g. rain totals (#69).
 import { html } from 'lit';
-import { parseDecimals } from './extra-rows.js';
+import { parseDecimals } from '../decimals.js';
 
 const MISSING = '--';
 

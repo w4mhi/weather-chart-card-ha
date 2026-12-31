@@ -1,5 +1,6 @@
 // Wind: speed units, the Beaufort scale, arrows and warning colors.
 import { cardinalDirectionsIcon } from './const.js';
+import { formatDecimals } from './decimals.js';
 
 export function getWindDirIcon(deg) {
   if (typeof deg === 'number') {
@@ -111,22 +112,29 @@ export function beaufortToMetersPerSecond(beaufort) {
   return 0.836 * Math.pow(b, 1.5);
 }
 
-export function convertWindSpeed(windSpeed, targetUnit, sourceUnit) {
+/** Wind speed in the target unit: whole, or with a fixed number of `decimals`. */
+export function convertWindSpeed(windSpeed, targetUnit, sourceUnit, decimals = null) {
   const numericWindSpeed = Number(windSpeed);
 
   if (!Number.isFinite(numericWindSpeed)) {
     return windSpeed;
   }
 
+  // Beaufort forces are whole by definition, whatever `decimals` says.
+  const isBeaufort = (unit) => unit === 'Bft' || unit === 'Beaufort';
+  const round = (speed) => (decimals === null || isBeaufort(targetUnit || sourceUnit)
+    ? Math.round(speed)
+    : formatDecimals(speed, decimals));
+
   if (!targetUnit || !sourceUnit || targetUnit === sourceUnit) {
-    return Math.round(numericWindSpeed);
+    return round(numericWindSpeed);
   }
 
   // Home Assistant reports Beaufort-scale wind as 'Beaufort'; some sensors use
   // the short 'Bft'. Treat both as the same scale.
-  const sourceIsBeaufort = sourceUnit === 'Bft' || sourceUnit === 'Beaufort';
+  const sourceIsBeaufort = isBeaufort(sourceUnit);
 
-  if (targetUnit === 'Bft' || targetUnit === 'Beaufort') {
+  if (isBeaufort(targetUnit)) {
     return calculateBeaufortScale(numericWindSpeed, sourceUnit);
   }
 
@@ -144,10 +152,10 @@ export function convertWindSpeed(windSpeed, targetUnit, sourceUnit) {
   // representative wind speed (m/s) before converting to the target unit.
   if (sourceIsBeaufort) {
     if (!fromMetersPerSecond) {
-      return Math.round(numericWindSpeed);
+      return round(numericWindSpeed);
     }
     const metersPerSecond = beaufortToMetersPerSecond(numericWindSpeed);
-    return Math.round(metersPerSecond * fromMetersPerSecond);
+    return round(metersPerSecond * fromMetersPerSecond);
   }
 
   const sourceToMetersPerSecond = {
@@ -161,10 +169,10 @@ export function convertWindSpeed(windSpeed, targetUnit, sourceUnit) {
   const toMetersPerSecond = sourceToMetersPerSecond[sourceUnit];
 
   if (!toMetersPerSecond || !fromMetersPerSecond) {
-    return Math.round(numericWindSpeed);
+    return round(numericWindSpeed);
   }
 
-  return Math.round(numericWindSpeed * toMetersPerSecond * fromMetersPerSecond);
+  return round(numericWindSpeed * toMetersPerSecond * fromMetersPerSecond);
 }
 
 /**

@@ -1,4 +1,5 @@
 // Forecast values as the chart draws them: converted, rounded, one per column.
+import { formatDecimals } from '../decimals.js';
 import { convertPrecipitation, convertTemperature, hasNumber } from '../units.js';
 
 /**
@@ -21,11 +22,15 @@ export function shownPrecipitationType(forecasts, { precipitation_type: configur
  * @param {object[]} forecast
  * @param {object} options
  * @param {string} options.precipitationType - 'rainfall' or 'probability'
- * @param {boolean} options.roundTemp - whole degrees instead of one decimal
+ * @param {number|null} options.temperatureDecimals - null for at most one
+ * @param {number|null} options.precipitationDecimals - null for the default labels
  * @param {{ from: string, to: string }} options.temperatureUnits
  * @param {{ from: string, to: string }} options.precipitationUnits
  */
-export function chartSeries(forecast, { precipitationType, roundTemp, temperatureUnits, precipitationUnits }) {
+export function chartSeries(forecast, { precipitationType, temperatureDecimals, precipitationDecimals, temperatureUnits, precipitationUnits }) {
+  const roundTemperature = (value) => (temperatureDecimals === null
+    ? Math.round(value * 10) / 10
+    : Number(formatDecimals(value, temperatureDecimals)));
   var dateTime = [];
   var tempHigh = [];
   var tempLow = [];
@@ -49,12 +54,12 @@ export function chartSeries(forecast, { precipitationType, roundTemp, temperatur
       }
     }
 
-    // ALWAYS round temperatures for chart display (whether roundTemp is on or not)
+    // The points sit where their labels say.
     if (highTemp != null) {
-      highTemp = roundTemp ? Math.round(highTemp) : Math.round(highTemp * 10) / 10;
+      highTemp = roundTemperature(highTemp);
     }
     if (lowTemp != null) {
-      lowTemp = roundTemp ? Math.round(lowTemp) : Math.round(lowTemp * 10) / 10;
+      lowTemp = roundTemperature(lowTemp);
     }
 
     // A gap keeps later values under their own day when one item has none.
@@ -71,7 +76,9 @@ export function chartSeries(forecast, { precipitationType, roundTemp, temperatur
       // the axis ceiling.
       const numericPrecipitation = Number(convertPrecipitation(d.precipitation, precipitationUnits.from, precipitationUnits.to));
       if (d.precipitation !== null && d.precipitation !== undefined && Number.isFinite(numericPrecipitation)) {
-        precip.push(Math.round(numericPrecipitation * 100) / 100);
+        // With set decimals the label rounds: rounding here too would round
+        // twice (0.449 to 0.45 to 0.5), and to 0 decimals would drop light rain's bar.
+        precip.push(precipitationDecimals === null ? Math.round(numericPrecipitation * 100) / 100 : numericPrecipitation);
       } else {
         precip.push(d.precipitation);
       }

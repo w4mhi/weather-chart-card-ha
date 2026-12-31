@@ -47,7 +47,6 @@ export function forecastPanel(editor) {
       ${numberField(editor, 'forecast.labels_font_size', 'Labels Font Size')}
     </div>
     ${toggle(editor, 'forecast.condition_icons', 'Show Condition Icons')}
-    ${toggle(editor, 'forecast.round_temp', 'Rounding Temperatures')}
     ${toggle(editor, 'forecast.fill_temperature_range', 'Shade Between High and Low Temperatures')}
     ${toggle(editor, 'forecast.night_shading', 'Shade Night Hours (hourly forecast)')}
     ${toggle(editor, 'forecast.disable_animation', 'Disable Chart Animation')}

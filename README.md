@@ -181,6 +181,7 @@ units:
 | day_date_size         | number  | 15                       | The size of the current day and date in pixels.                                                    |
 | forecast              | object  | none                     | See [forecast options](#forecast-options) for available options.                                   |
 | units                 | object  | none                     | See [units of measurement](#units-of-measurement) for available options.                           |
+| decimals              | object  | none                     | How many decimals values are shown with. See [decimals](#decimals) for available options.          |
 | locale                | string  | none                     | See [Supported languages](#supported-languages) for available languages                            |
 | autoscroll            | boolean | false                    | Update the chart each hour, hiding prior forecast datapoints                                       |
 | tap_action            | object  | none                     | [Action](https://www.home-assistant.io/dashboards/actions/) on tapping the current conditions or the chart. See [Tap and Hold Actions](#tap-and-hold-actions). |
@@ -211,7 +212,7 @@ units:
 | condition_icons                | boolean | true                     | Show or hide forecast condition icons.                                                             |
 | show_wind_forecast             | boolean | true                     | Show or hide wind forecast on the card.                                                            |
 | show_wind_direction            | boolean | true                     | Name the wind direction (where it comes from, e.g. NNW) under each forecast arrow.                 |
-| round_temp                     | boolean | false                    | Round temperatures to whole degrees: the forecast, the current temperature and feels like (11.3 → 11, 11.6 → 12). |
+| round_temp                     | boolean | false                    | Older form of `decimals: { temperature: 0 }`: whole degrees. Still works; `decimals.temperature` wins over it. See [decimals](#decimals). |
 | style                          | string  | style2                   | Change chart style, options: 'style1' or 'style2'                                                  |
 | type                           | string  | daily                    | Show daily or hourly forecast if available, options: 'daily' or 'hourly'                           |
 | auto_rotate                    | number  | 0                        | Auto-rotate minutes (0-60), added to `auto_rotate_seconds`. Needs both forecast types.             |
@@ -244,6 +245,30 @@ Values from custom sensors are converted from the sensor's own unit. A sensor wi
 | precipitation        | string  | source unit              | Convert to 'mm', 'cm', 'in', 'l/m2' or 'kg/m2'. Applies to bars, labels and tooltips.              |
 | visibility           | string  | none                     | Convert to 'km', 'm', 'mi', 'yd' or 'ft'.                                                          |
 
+### Decimals
+
+Show values with 0, 1 or 2 decimals, for all of them at once or per kind of value. 0 rounds to the nearest whole number (11.5 → 12). A kind that is not set follows `all`; when neither is set, the card keeps its own rounding.
+
+| Name                      | Default | Applies to                                                                    |
+| --------------------------| --------|------------------------------------------------------------------------------ |
+| all                       | none    | Every value below that has no option of its own.                              |
+| temperature               | none    | Current temperature, feels like, dew point and the forecast.                  |
+| humidity                  | none    | Humidity.                                                                     |
+| pressure                  | none    | Pressure.                                                                     |
+| wind_speed                | none    | Wind speed and gusts, now and in the forecast. Beaufort is always whole.      |
+| visibility                | none    | Visibility.                                                                   |
+| uv_index                  | none    | UV index.                                                                     |
+| precipitation             | none    | Rainfall amounts on the chart. With 0, light rain under 0.5 is labelled `0`.  |
+| precipitation_probability | none    | Precipitation probability on the chart.                                       |
+
+```yaml
+decimals:
+  all: 1
+  humidity: 0
+  pressure: 0
+```
+
+Your own `entities` and `extra_rows` have a `decimals` option on each entry and do not follow `all`.
 
 ## 📸 Example Configurations
 

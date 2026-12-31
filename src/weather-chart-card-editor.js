@@ -1,7 +1,9 @@
 import { LitElement, html } from 'lit';
+import { withDecimals } from './decimals.js';
 import { configValue, withIconPosition } from './defaults.js';
 import { colorsPanel } from './editor/colors-panel.js';
 import { conditionsPanel } from './editor/conditions-panel.js';
+import { decimalsPanel } from './editor/decimals-panel.js';
 import { forecastPanel } from './editor/forecast-panel.js';
 import { generalSettings } from './editor/general.js';
 import { headerPanel } from './editor/header-panel.js';
@@ -246,6 +248,14 @@ class WeatherChartCardEditor extends LitElement {
     this.requestUpdate();
   }
 
+  _handleDecimalsChange(key, choice) {
+    if (!this._config) {
+      return;
+    }
+    this.configChanged(withDecimals(this._config, key, choice));
+    this.requestUpdate();
+  }
+
   _handleOwnEntitiesChange(event) {
     if (!this._config) {
       return;
@@ -378,6 +388,7 @@ class WeatherChartCardEditor extends LitElement {
       ${iconsPanel(this)}
       ${colorsPanel(this)}
       ${unitsPanel(this)}
+      ${decimalsPanel(this)}
       ${locationPanel(this)}
       ${sensorsPanel(this)}
     `;

@@ -1,5 +1,6 @@
 // The row of current values: humidity, pressure, sun times, wind and more.
 import { html } from 'lit';
+import { decimalsFor, formatDecimals } from '../decimals.js';
 import { convertTemperature, convertVisibility, formatPressure, hasNumber } from '../units.js';
 import { convertWindSpeed, getWindDirIcon } from '../wind.js';
 import { getWindDir } from './wind.js';
@@ -17,19 +18,27 @@ export function renderAttributes(card) {
     [humidity, pressure, windSpeed, windDirection, uv_index, dew_point, wind_gust_speed, visibility]
       .map((value) => (value === null ? undefined : value));
 
-  let dWindSpeed = convertWindSpeed(windSpeed, card.unitSpeed, card.sourceUnit('windspeed', 'wind_speed_unit'));
+  // A value with its `decimals` option applied, or null to keep the default rounding.
+  const fixed = (key, value) => {
+    const decimals = decimalsFor(config, key);
+    return decimals !== null && hasNumber(value) ? formatDecimals(Number(value), decimals) : null;
+  };
+  const windDecimals = decimalsFor(config, 'wind_speed');
+
+  let dWindSpeed = convertWindSpeed(windSpeed, card.unitSpeed, card.sourceUnit('windspeed', 'wind_speed_unit'), windDecimals);
   const dewPointNumber = Number(dew_point);
   let dDewPoint = dew_point;
   const dewPointDisplayUnit = card.unitTemperature || card.weather.attributes.temperature_unit;
   if (Number.isFinite(dewPointNumber)) {
-    dDewPoint = Math.round(convertTemperature(dewPointNumber, card.sourceUnit('dew_point', 'temperature_unit'), card.unitTemperature));
+    const converted = convertTemperature(dewPointNumber, card.sourceUnit('dew_point', 'temperature_unit'), card.unitTemperature);
+    dDewPoint = fixed('temperature', converted) ?? Math.round(converted);
   }
-  const dWindGustSpeed = convertWindSpeed(wind_gust_speed, card.unitSpeed, card.sourceUnit('wind_gust_speed', 'wind_speed_unit'));
+  const dWindGustSpeed = convertWindSpeed(wind_gust_speed, card.unitSpeed, card.sourceUnit('wind_gust_speed', 'wind_speed_unit'), windDecimals);
 
-  const { value: dPressure, unit: pressureUnit } = formatPressure(pressure, card.sourceUnit('press', 'pressure_unit'), card.unitPressure);
+  const { value: dPressure, unit: pressureUnit } = formatPressure(pressure, card.sourceUnit('press', 'pressure_unit'), card.unitPressure, decimalsFor(config, 'pressure'));
 
   // Some sensors report a long fraction, such as 45.2999992370605.
-  const dHumidity = hasNumber(humidity) ? Math.round(humidity * 10) / 10 : humidity;
+  const dHumidity = fixed('humidity', humidity) ?? (hasNumber(humidity) ? Math.round(humidity * 10) / 10 : humidity);
 
   const showHumidity = config.show_humidity !== false;
   const showPressure = config.show_pressure !== false;
@@ -45,7 +54,7 @@ export function renderAttributes(card) {
   const visibilityDisplayUnit = card.unitVisibility || card.visibilitySourceUnit || (card.weather && card.weather.attributes.visibility_unit);
   let dVisibility = visibility;
   if (showVisibility && visibility !== undefined) {
-    dVisibility = convertVisibility(visibility, card.visibilitySourceUnit, visibilityDisplayUnit);
+    dVisibility = convertVisibility(visibility, card.visibilitySourceUnit, visibilityDisplayUnit, decimalsFor(config, 'visibility'));
   }
 
   return html`
@@ -70,7 +79,7 @@ export function renderAttributes(card) {
         <div>
           ${showUv && uv_index !== undefined ? html`
             <div>
-              <ha-icon icon="hass:white-balance-sunny"></ha-icon> <span class="uv-index">UV: ${Math.round(uv_index * 10) / 10}</span>
+              <ha-icon icon="hass:white-balance-sunny"></ha-icon> <span class="uv-index">UV: ${fixed('uv_index', uv_index) ?? Math.round(uv_index * 10) / 10}</span>
             </div>
           ` : ''}
           ${showSunTimes ? html`
